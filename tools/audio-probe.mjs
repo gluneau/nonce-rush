@@ -1,0 +1,43 @@
+// Capture live game audio (music + SFX) to a webm file for QA.
+import { chromium } from "@playwright/test";
+import fs from "node:fs";
+const out = process.argv[2] || "/tmp/opencode/nonce-rush-audio.webm";
+const seconds = Number(process.argv[3] || 10);
+const browser = await chromium.launch({ channel: "chromium", headless: true, args: ["--use-angle=gl", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] });
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+const page = await ctx.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+await page.goto("http://localhost:5173/?debug=1", { waitUntil: "domcontentloaded" });
+await page.waitForSelector('#app[data-screen="title"]', { timeout: 25000 });
+await page.locator("#btn-start").click();
+await page.waitForSelector('#app[data-screen="countdown"]');
+await page.waitForFunction(() => window.__NONCE_RUSH__.state().phase === "running", null, { timeout: 15000 });
+await page.evaluate(() => window.__NONCE_RUSH__.autoplay(true));
+const b64 = await page.evaluate((secs) => new Promise((resolve, reject) => {
+  const g = window.__game;
+  const a = g.audio;
+  const ctx = a.ctx;
+  const dest = ctx.createMediaStreamDestination();
+  a.master.connect(dest);
+  const chunks = [];
+  const rec = new MediaRecorder(dest.stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 192000 });
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  rec.onerror = () => reject(new Error("recorder error"));
+  rec.onstop = async () => {
+    const blob = new Blob(chunks, { type: "audio/webm" });
+    const buf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    resolve(btoa(bin));
+  };
+  rec.start();
+  setTimeout(() => rec.stop(), secs * 1000);
+}), seconds);
+fs.writeFileSync(out, Buffer.from(b64, "base64"));
+const info = await page.evaluate(() => { const s = window.__NONCE_RUSH__.state(); return { simT: s.sim.time, audio: s.audio, phase: s.phase, s: s.sim.s }; });
+console.log("saved", out, fs.statSync(out).size, "bytes", JSON.stringify(info));
+console.log("errors:", errors.join(" | ") || "none");
+await browser.close();

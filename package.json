@@ -1,0 +1,29 @@
+{
+  "name": "nonce-rush",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Nonce Rush — a cinematic 3D WebGL speedrun game. One block. One nonce. Outrun the chain.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.1"
+  }
+}

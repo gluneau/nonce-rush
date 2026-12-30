@@ -1,0 +1,40 @@
+// Modal capture helper: title -> how / settings / leaderboard / pause.
+import { chromium } from "@playwright/test";
+const prefix = process.argv[2] || "/tmp/opencode/modal";
+const w = Number(process.argv[3] || 1440), h = Number(process.argv[4] || 900);
+const mobile = process.argv[5] === "mobile";
+const browser = await chromium.launch({ channel: "chromium", headless: true, args: ["--use-angle=gl", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] });
+const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile });
+await ctx.addInitScript(() => localStorage.setItem("nonce-rush.settings.v1", JSON.stringify({ quality: "medium", music: 0.72, sfx: 0.85, screenShake: true, haptics: true, reducedMotion: false })));
+const page = await ctx.newPage();
+const errs = [];
+page.on("pageerror", (e) => errs.push(e.message));
+page.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
+await page.goto("http://localhost:5173/?debug=1", { waitUntil: "domcontentloaded" });
+await page.waitForSelector('#app[data-screen="title"]', { timeout: 25000 });
+await page.waitForTimeout(800);
+const open = async (name) => {
+  if (mobile) await page.locator(`[data-open="${name}"]`).first().tap();
+  else await page.locator(`[data-open="${name}"]`).first().click();
+  await page.waitForTimeout(450);
+  await page.screenshot({ path: `${prefix}-${name}.png` });
+};
+await open("how");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+await open("settings");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+await open("leaderboard");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+// Pause via run
+if (mobile) await page.locator("#btn-start").tap(); else await page.locator("#btn-start").click();
+await page.waitForSelector('#app[data-screen="countdown"]');
+await page.waitForFunction(() => window.__NONCE_RUSH__.state().phase === "running", null, { timeout: 15000 });
+await page.waitForTimeout(300);
+if (mobile) await page.locator("#btn-pause").tap(); else await page.locator("#btn-pause").click();
+await page.waitForTimeout(400);
+await page.screenshot({ path: `${prefix}-pause.png` });
+console.log("errors:", errs.join("\n") || "none");
+await browser.close();

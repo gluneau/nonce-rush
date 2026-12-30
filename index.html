@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>NONCE RUSH — Outrun the Block</title>
+    <meta
+      name="description"
+      content="Nonce Rush is a cinematic 3D WebGL speedrun game. One block. One nonce. Outrun the chain in 45 seconds — on desktop or mobile."
+    />
+    <meta name="theme-color" content="#05070c" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="NONCE RUSH — Outrun the Block" />
+    <meta property="og:description" content="A 45-second cinematic 3D WebGL speedrun. Three nonces. One block seal. No download." />
+    <meta property="og:image" content="https://gluneau.github.io/nonce-rush/og.png" />
+    <meta property="og:url" content="https://gluneau.github.io/nonce-rush/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="NONCE RUSH — Outrun the Block" />
+    <meta name="twitter:description" content="A 45-second cinematic 3D WebGL speedrun. Three nonces. One block seal. No download." />
+    <meta name="twitter:image" content="https://gluneau.github.io/nonce-rush/og.png" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="preload" href="./fonts/unbounded-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <!-- Icon sprite -->
+    <svg class="svg-sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-mark" viewBox="0 0 64 64">
+        <path d="M32 3 57.5 17v30L32 61 6.5 47V17z" fill="none" stroke="currentColor" stroke-width="4" />
+        <path d="M32 11 50.5 21.5v21L32 53 13.5 42.5v-21z" fill="currentColor" opacity=".14" />
+        <path d="M21 43V21l22 22V21" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linejoin="miter" />
+        <path d="M45 14 21 50" stroke="currentColor" stroke-width="0" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L19 12z" fill="currentColor" /></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 15 7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.2 2 4.8 13.4h5.7L9.8 22l8.9-12.1h-5.9z" fill="currentColor" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" /><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" /></symbol>
+      <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7 4h10v4.5a5 5 0 0 1-10 0zM7 6H4v1.5A3 3 0 0 0 7 10.4M17 6h3v1.5a3 3 0 0 1-3 2.9M12 13.5V18M8.5 20h7M9.5 18h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" /><path d="M9.4 9.2a2.7 2.7 0 1 1 4.3 2.2c-.9.6-1.6 1.1-1.6 2.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /><circle cx="12" cy="17.2" r="1.1" fill="currentColor" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /><circle cx="15" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="9" cy="12" r="2.1" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="17" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="2" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" /></symbol>
+      <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-sound-on" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" /><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></symbol>
+      <symbol id="i-sound-off" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" /><path d="m16 9.5 5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" /></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.4" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="17.5" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="17.5" cy="18" r="2.4" fill="none" stroke="currentColor" stroke-width="2" /><path d="m8.2 10.8 7.2-3.7M8.2 13.2l7.2 3.7" fill="none" stroke="currentColor" stroke-width="2" /></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="m3.5 11 8.5-7 8.5 7M5.5 9.8V20h13V9.8M10 20v-5.5h4V20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-retry" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.2-5.1M5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-nonce" viewBox="0 0 24 24"><path d="M12 2.2 20.5 7v10L12 21.8 3.5 17V7z" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M12 6.5 16.8 9.3v5.4L12 17.5l-4.8-2.8V9.3z" fill="currentColor" /></symbol>
+      <symbol id="i-sat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="2" /><path d="M12 6.6v10.8M15.2 8.9c-.7-.8-1.8-1.2-3.2-1.2-2 0-3.2 1-3.2 2.3 0 3.2 6.6 1.4 6.6 4.6 0 1.4-1.3 2.4-3.4 2.4-1.5 0-2.8-.5-3.5-1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    </svg>
+
+    <div id="app" data-screen="loading" data-touch="false">
+      <canvas id="game-canvas" aria-label="Nonce Rush 3D game world"></canvas>
+      <div class="cinema-bars" aria-hidden="true"></div>
+
+      <!-- LOADER -->
+      <section id="loader" class="screen screen-loader" aria-live="polite">
+        <div class="loader-inner">
+          <div class="loader-mark"><svg><use href="#i-mark" /></svg></div>
+          <div class="loader-word">NONCE <span>RUSH</span></div>
+          <div class="loader-bar"><i id="loader-fill"></i></div>
+          <div class="loader-status"><span id="loader-text">SYNCING CHAIN</span><span class="mono">WEBGL2</span></div>
+        </div>
+      </section>
+
+      <!-- TITLE -->
+      <section id="title-screen" class="screen title-screen" aria-label="Main menu">
+        <div class="title-scrim" aria-hidden="true"></div>
+        <header class="title-top">
+          <div class="brand-lockup">
+            <svg class="brand-mark"><use href="#i-mark" /></svg>
+            <span class="brand-name">NONCE RUSH</span>
+            <span class="brand-divider"></span>
+            <span class="brand-meta">PROTOCOL 21</span>
+          </div>
+          <div class="top-actions">
+            <span class="build-chip">WEBGL2 <span class="dot">·</span> <span id="quality-chip">AUTO</span></span>
+            <button class="icon-btn" id="btn-sound" aria-label="Mute sound" title="Mute sound (M)">
+              <svg><use id="sound-icon-use" href="#i-sound-on" /></svg>
+            </button>
+            <button class="icon-btn" id="btn-fullscreen-title" aria-label="Toggle fullscreen" title="Fullscreen (F)">
+              <svg><use href="#i-fullscreen" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <main class="title-main">
+          <div class="hero-copy">
+            <p class="eyebrow hero-stagger" style="--i: 0"><span class="eyebrow-line"></span>THE CHAIN IS MOVING</p>
+            <h1 class="hero-logo hero-stagger" style="--i: 1" aria-label="Nonce Rush">
+              <span class="logo-line logo-nonce">NONCE</span>
+              <span class="logo-line logo-rush"><span>RUSH</span><svg class="logo-slash" viewBox="0 0 120 120" aria-hidden="true"><path d="M20 108 80 12h26L46 108z" fill="currentColor" /></svg></span>
+            </h1>
+            <p class="hero-tagline hero-stagger" style="--i: 2">One block. One nonce. <strong>Outrun the chain.</strong></p>
+            <p class="hero-sub hero-stagger" style="--i: 3">
+              A 45-second race through the mempool. Find all three nonces, smash the firewalls, and seal the block before the target closes.
+            </p>
+            <div class="hero-cta hero-stagger" style="--i: 4">
+              <button class="btn btn-primary btn-xl" id="btn-start">
+                <span class="btn-icon"><svg><use href="#i-play" /></svg></span>
+                <span class="btn-copy">
+                  <span class="btn-label">START RUN</span>
+                  <span class="btn-sub">DAILY BLOCK <span id="start-date">—</span></span>
+                </span>
+                <span class="btn-arrow"><svg><use href="#i-arrow" /></svg></span>
+              </button>
+              <button class="btn btn-ghost btn-lg" id="btn-free">
+                <span class="btn-copy"><span class="btn-label">FREE RUN</span><span class="btn-sub">RANDOM BLOCK</span></span>
+              </button>
+            </div>
+            <div class="hero-links hero-stagger" style="--i: 5">
+              <button class="text-link" data-open="leaderboard"><svg><use href="#i-trophy" /></svg>LEADERBOARD</button>
+              <button class="text-link" data-open="how"><svg><use href="#i-help" /></svg>HOW TO PLAY</button>
+              <button class="text-link" data-open="settings"><svg><use href="#i-settings" /></svg>SETTINGS</button>
+            </div>
+          </div>
+
+          <aside class="daily-card hero-stagger" style="--i: 4" aria-label="Daily block briefing">
+            <div class="daily-head"><span class="mono-label">DAILY BLOCK</span><span class="live-dot"><i></i>LIVE</span></div>
+            <div class="daily-date" id="daily-date">—</div>
+            <div class="daily-meta">EPOCH DAY <span id="daily-epoch">—</span><span class="dot">·</span><span id="daily-seed">—</span></div>
+            <div class="daily-grid">
+              <div><span class="stat-k">TARGET</span><span class="stat-v" id="daily-target">—</span></div>
+              <div><span class="stat-k">YOUR BEST</span><span class="stat-v" id="daily-pb">—</span></div>
+              <div><span class="stat-k">LADDER #1</span><span class="stat-v" id="daily-leader-time">—</span></div>
+              <div><span class="stat-k">BLOCK SPEC</span><span class="stat-v stat-v-small" id="daily-spec">—</span></div>
+            </div>
+            <div class="daily-foot"><span class="mono-label">TODAY'S LADDER</span><span id="daily-rank-hint">SET A TIME TO CLIMB</span></div>
+          </aside>
+        </main>
+
+        <footer class="title-bottom">
+          <div class="control-hints" id="title-control-hints"></div>
+          <div class="title-ticker"><span>BUILT IN WEBGL2</span><span>NO DOWNLOAD</span><span>PLAYS ON MOBILE</span></div>
+        </footer>
+        <div class="portrait-note">ROTATE FOR THE FULL CINEMATIC VIEW</div>
+      </section>
+
+      <!-- HUD -->
+      <section id="hud" class="hud" aria-label="Run HUD">
+        <div class="hud-top">
+          <div class="hud-left">
+            <div class="hud-brand"><svg><use href="#i-mark" /></svg><span>NONCE RUSH</span></div>
+            <div class="hud-seed"><span id="hud-seed-label">DAILY</span><span class="dot">·</span><span id="hud-target-label">TARGET 00:43.500</span></div>
+          </div>
+          <div class="hud-timer">
+            <span class="hud-label">BLOCK TIME</span>
+            <div class="hud-time" id="hud-time">00:00.000</div>
+            <div class="hud-delta-row">
+              <span class="delta-chip" id="hud-delta">−0.000 vs target</span>
+            </div>
+          </div>
+          <div class="hud-right">
+            <div class="hud-nonce-wrap" aria-label="Nonces collected">
+              <div class="hud-nonce" data-nonce="0"><svg><use href="#i-nonce" /></svg></div>
+              <div class="hud-nonce" data-nonce="1"><svg><use href="#i-nonce" /></svg></div>
+              <div class="hud-nonce" data-nonce="2"><svg><use href="#i-nonce" /></svg></div>
+              <span class="hud-nonce-count" id="hud-nonce-count">0/3</span>
+            </div>
+            <div class="hud-sats"><svg><use href="#i-sat" /></svg><span id="hud-sats">0</span></div>
+            <button class="icon-btn hud-pause" id="btn-pause" aria-label="Pause run" title="Pause (Esc)">
+              <svg><use href="#i-pause" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="hud-toasts" id="hud-toasts" aria-live="polite"></div>
+
+        <div class="hud-bottom">
+          <div class="hud-sector">
+            <span class="hud-label" id="hud-sector-num">SECTOR 01</span>
+            <span class="hud-sector-name" id="hud-sector-name">MEMPOOL</span>
+          </div>
+          <div class="hud-progress-wrap">
+            <div class="hud-progress-labels"><span>GENESIS</span><span id="hud-progress-pct">0%</span><span>BLOCK SEAL</span></div>
+            <div class="hud-progress" id="hud-progress">
+              <div class="hud-progress-fill" id="hud-progress-fill"></div>
+              <div class="hud-progress-ticks" id="hud-progress-ticks"></div>
+              <div class="hud-progress-dot" id="hud-progress-dot"></div>
+            </div>
+          </div>
+          <div class="hud-stats">
+            <div class="hud-stat"><span class="hud-label">HASHRATE</span><span class="hud-stat-v"><span id="hud-speed">000.0</span> <small>TH/s</small></span></div>
+            <div class="hud-stat hud-stat-combo"><span class="hud-label">SYNC</span><span class="hud-stat-v" id="hud-combo">×0</span></div>
+            <div class="hud-stat hud-stat-dash"><span class="hud-label">DASH</span><span class="hud-dash-meter"><i id="hud-dash-fill"></i></span></div>
+          </div>
+        </div>
+
+        <div class="hud-hint" id="hud-hint"></div>
+        <div id="countdown" class="countdown" aria-live="assertive"></div>
+
+        <div id="touch-controls" class="touch-controls" aria-label="Touch controls">
+          <div class="touch-group touch-group-left">
+            <button class="touch-btn touch-lane" data-touch="left" aria-label="Move left"><svg><use href="#i-left" /></svg></button>
+            <button class="touch-btn touch-lane" data-touch="right" aria-label="Move right"><svg><use href="#i-right" /></svg></button>
+          </div>
+          <div class="touch-group touch-group-right">
+            <button class="touch-btn touch-dash" data-touch="dash" aria-label="Dash"><span class="touch-dash-fill" id="touch-dash-fill"></span><svg><use href="#i-bolt" /></svg><span class="touch-label">DASH</span></button>
+            <button class="touch-btn touch-jump" data-touch="jump" aria-label="Jump"><svg><use href="#i-up" /></svg><span class="touch-label">JUMP</span></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RESULT -->
+      <section id="result-screen" class="screen result-screen" aria-label="Run result">
+        <div class="result-scrim" aria-hidden="true"></div>
+        <div class="result-panel">
+          <div class="result-left">
+            <p class="eyebrow"><span class="eyebrow-line"></span>BLOCK SEALED <span class="result-seed" id="result-seed">DAILY</span></p>
+            <div class="result-headline">
+              <div class="grade-badge" id="result-grade">S</div>
+              <div class="result-headline-copy">
+                <h2 id="result-grade-label">GENESIS SEAL</h2>
+                <p id="result-grade-sub">Under target · all nonces secured</p>
+              </div>
+            </div>
+            <div class="result-time-row">
+              <div class="result-time-block">
+                <span class="stat-k">BLOCK TIME</span>
+                <span class="result-time" id="result-time">00:00.000</span>
+              </div>
+              <div class="result-chips">
+                <span class="pb-chip" id="result-pb" hidden>NEW PERSONAL BEST</span>
+                <span class="delta-chip" id="result-delta">+0.000 vs target</span>
+              </div>
+            </div>
+            <div class="result-stats">
+              <div><span class="stat-k">NONCES</span><span class="stat-v" id="result-nonces">0/3</span></div>
+              <div><span class="stat-k">SATS</span><span class="stat-v" id="result-sats">0</span></div>
+              <div><span class="stat-k">SCORE</span><span class="stat-v" id="result-score">0</span></div>
+              <div><span class="stat-k">MAX SYNC</span><span class="stat-v" id="result-combo">×0</span></div>
+              <div><span class="stat-k">REORGS</span><span class="stat-v" id="result-reorgs">0</span></div>
+              <div><span class="stat-k">LADDER</span><span class="stat-v" id="result-rank">#1</span></div>
+            </div>
+            <div class="result-actions">
+              <button class="btn btn-primary btn-run-again" id="btn-run-again">
+                <span class="btn-icon"><svg><use href="#i-retry" /></svg></span>
+                <span class="btn-copy"><span class="btn-label">RUN AGAIN</span><span class="btn-sub">SAME BLOCK <span class="key-chip">R</span></span></span>
+              </button>
+              <button class="btn btn-ghost" id="btn-share"><svg><use href="#i-share" /></svg><span id="btn-share-label">SHARE RESULT</span></button>
+              <button class="btn btn-ghost" id="btn-result-board"><svg><use href="#i-trophy" /></svg><span>LADDER</span></button>
+              <button class="btn btn-quiet" id="btn-result-menu"><svg><use href="#i-home" /></svg><span>MENU</span></button>
+            </div>
+          </div>
+          <aside class="result-right">
+            <div class="board-head"><span>BLOCK LADDER</span><span id="result-board-seed">DAILY</span></div>
+            <div id="result-board" class="board-list"></div>
+            <div class="result-splits" id="result-splits"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- PAUSE -->
+      <div id="modal-pause" class="modal modal-center" hidden>
+        <div class="modal-card pause-card" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+          <p class="eyebrow"><span class="eyebrow-line"></span>RUN SUSPENDED</p>
+          <h2 id="pause-title">PAUSED</h2>
+          <div class="pause-time" id="pause-time">00:00.000</div>
+          <p class="modal-note">The block waits for no one. Except right now.</p>
+          <div class="pause-actions">
+            <button class="btn btn-primary" id="btn-resume"><span class="btn-copy"><span class="btn-label">RESUME RUN</span><span class="btn-sub">BACK TO THE CHAIN</span></span><span class="key-chip">ESC</span></button>
+            <button class="btn btn-ghost" id="btn-restart-pause"><svg><use href="#i-retry" /></svg><span>RESTART</span></button>
+            <button class="btn btn-ghost" data-open="settings"><svg><use href="#i-settings" /></svg><span>SETTINGS</span></button>
+            <button class="btn btn-quiet" id="btn-quit-pause"><svg><use href="#i-home" /></svg><span>QUIT TO TITLE</span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- HOW TO PLAY -->
+      <div id="modal-how" class="modal" hidden>
+        <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="how-title">
+          <button class="modal-close icon-btn" data-close-modal aria-label="Close"><svg><use href="#i-close" /></svg></button>
+          <p class="eyebrow"><span class="eyebrow-line"></span>FIELD MANUAL</p>
+          <h2 id="how-title">HOW TO <span>RUSH</span></h2>
+          <div class="how-grid">
+            <div class="how-card">
+              <span class="how-step">01</span>
+              <h3>Move &amp; jump</h3>
+              <div class="desktop-only control-table">
+                <div><span class="keys"><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></span><span>Switch lane</span></div>
+                <div><span class="keys"><kbd>SPACE</kbd> / <kbd>W</kbd> / <kbd>↑</kbd></span><span>Jump · press twice to double-jump + flip</span></div>
+                <div><span class="keys"><kbd>SHIFT</kbd> / <kbd>S</kbd> / <kbd>↓</kbd></span><span>Dash — shatters firewalls, short cooldown</span></div>
+              </div>
+              <div class="touch-only control-table">
+                <div><span class="keys"><kbd>◀</kbd><kbd>▶</kbd></span><span>Switch lane</span></div>
+                <div><span class="keys"><kbd>JUMP</kbd></span><span>Jump · tap again to double-jump</span></div>
+                <div><span class="keys"><kbd>DASH</kbd></span><span>Dash through firewalls &amp; low walls</span></div>
+              </div>
+              <p class="how-note">Swipe on the play field works too: ← → dodge, ↑ jump, ↓ dash, tap to jump.</p>
+            </div>
+            <div class="how-card">
+              <span class="how-step">02</span>
+              <h3>Read the chain</h3>
+              <ul class="legend-list">
+                <li><i class="legend-dot amber"></i><span><strong>Low barriers</strong> Jump over them — or dash straight through.</span></li>
+                <li><i class="legend-dot red"></i><span><strong>Firewalls</strong> Tall, jump-proof. Switch lanes or dash to shatter.</span></li>
+                <li><i class="legend-dot red hot"></i><span><strong>Hash sweepers</strong> Red blades crossing lanes. Jump, dodge or dash.</span></li>
+                <li><i class="legend-dot gap"></i><span><strong>Gaps</strong> Jump. If you fall, the chain reorgs you forward (+ time lost).</span></li>
+                <li><i class="legend-dot gold"></i><span><strong>Nonces ×3</strong> One per sector. Collect all three for the top grade.</span></li>
+                <li><i class="legend-dot cyan"></i><span><strong>Boost pads</strong> Free speed. Hit them before the next gap.</span></li>
+              </ul>
+            </div>
+            <div class="how-card how-wide">
+              <span class="how-step">03</span>
+              <h3>Beat the target</h3>
+              <p>Every run is one block, about 45 seconds. <strong>S</strong> grade needs a sub-target time with all 3 nonces. Your run is stored locally; daily blocks add five house benchmarks to the ladder. Share any result with a challenge link so friends race the exact same track.</p>
+            </div>
+          </div>
+          <div class="modal-foot"><span class="mono-label">TIP</span><span>Dash recharges fast. Use it through firewalls for +220 and a big speed spike.</span></div>
+        </div>
+      </div>
+
+      <!-- SETTINGS -->
+      <div id="modal-settings" class="modal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+          <button class="modal-close icon-btn" data-close-modal aria-label="Close"><svg><use href="#i-close" /></svg></button>
+          <p class="eyebrow"><span class="eyebrow-line"></span>SYSTEM</p>
+          <h2 id="settings-title">SETTINGS</h2>
+
+          <div class="setting-block">
+            <div class="setting-head"><span class="stat-k">RENDER QUALITY</span><span class="setting-note" id="quality-note">Auto · adaptive</span></div>
+            <div class="segmented" id="quality-seg" role="group" aria-label="Render quality">
+              <button class="seg-btn" data-quality="auto">AUTO</button>
+              <button class="seg-btn" data-quality="low">LOW</button>
+              <button class="seg-btn" data-quality="medium">MED</button>
+              <button class="seg-btn" data-quality="high">HIGH</button>
+            </div>
+            <p class="setting-help">Auto starts at your device's best profile and steps down if frame time slips. Lower quality cuts particles and resolution, never gameplay.</p>
+          </div>
+
+          <div class="setting-block">
+            <div class="setting-head"><span class="stat-k">MUSIC</span><span class="setting-value" id="music-value">72%</span></div>
+            <input type="range" id="set-music" min="0" max="100" step="1" value="72" aria-label="Music volume" />
+            <div class="setting-head"><span class="stat-k">SOUND FX</span><span class="setting-value" id="sfx-value">85%</span></div>
+            <input type="range" id="set-sfx" min="0" max="100" step="1" value="85" aria-label="Sound effect volume" />
+          </div>
+
+          <div class="setting-block setting-toggles">
+            <label class="toggle-row"><span><strong>Screen shake</strong><small>Impact + dash camera kick</small></span><input type="checkbox" id="set-shake" checked /><i class="toggle-ui"></i></label>
+            <label class="toggle-row"><span><strong>Haptics</strong><small>Touch vibration on impacts (mobile)</small></span><input type="checkbox" id="set-haptics" checked /><i class="toggle-ui"></i></label>
+            <label class="toggle-row"><span><strong>Reduced motion</strong><small>Cuts shake, dash blur and UI animation</small></span><input type="checkbox" id="set-motion" /><i class="toggle-ui"></i></label>
+          </div>
+          <p class="setting-foot">Settings are saved on this device. <span class="mono-label">NONCE RUSH v1.0</span></p>
+        </div>
+      </div>
+
+      <!-- LEADERBOARD -->
+      <div id="modal-leaderboard" class="modal" hidden>
+        <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="board-title">
+          <button class="modal-close icon-btn" data-close-modal aria-label="Close"><svg><use href="#i-close" /></svg></button>
+          <p class="eyebrow"><span class="eyebrow-line"></span>LOCAL LADDER</p>
+          <h2 id="board-title">BLOCK <span>LADDER</span></h2>
+          <div class="board-tabs" role="tablist">
+            <button class="board-tab is-active" data-board-tab="daily" role="tab">DAILY BLOCK</button>
+            <button class="board-tab" data-board-tab="all" role="tab">ALL RUNS</button>
+          </div>
+          <div class="board-table-head"><span>#</span><span>RUNNER</span><span>TIME</span><span>NONCES</span><span>SCORE</span></div>
+          <div id="board-list" class="board-list board-list-large"></div>
+          <p class="board-note" id="board-note">Daily benchmarks are house rivals. Your runs are saved locally on this device.</p>
+        </div>
+      </div>
+
+      <div id="global-toast" class="global-toast" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
