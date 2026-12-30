@@ -408,6 +408,8 @@ export class UIManager {
     this.hideHint();
     this.clearCountdown();
     this.setText("hud-time", "00:00.000");
+    this.setText("hud-delta", `${formatDelta(-track.parTime, 2)} vs target`);
+    byId("hud-delta").className = "delta-chip is-ahead";
     this.setText("hud-sats", "0");
     this.setText("hud-combo", "×0");
     this.setText("hud-nonce-count", `0/${track.nonces.length}`);

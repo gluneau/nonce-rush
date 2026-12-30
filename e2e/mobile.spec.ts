@@ -39,6 +39,7 @@ test.describe("Nonce Rush — mobile landscape (844×390, touch)", () => {
     // Default auto quality on touch is medium or lower (never high).
     const q = (await state(page)).quality;
     expect(["medium", "low"]).toContain(q);
+    await page.waitForTimeout(700);
     await page.screenshot({ path: "docs/screenshots/mobile-title.png" });
   });
 
@@ -146,6 +147,7 @@ test.describe("Nonce Rush — mobile landscape (844×390, touch)", () => {
     expect(panel!.y).toBeGreaterThanOrEqual(0);
     expect(panel!.x + panel!.width).toBeLessThanOrEqual(844);
     expect(panel!.y + panel!.height).toBeLessThanOrEqual(390);
+    await page.waitForTimeout(800);
     await page.screenshot({ path: "docs/screenshots/mobile-result.png" });
 
     // Share fallback: native share is unavailable in headless, so it copies.
@@ -212,7 +214,7 @@ test.describe("Nonce Rush — mobile portrait (390×844, touch)", () => {
     expect(panel).not.toBeNull();
     expect(panel!.width).toBeLessThanOrEqual(390);
     await expect(page.locator("#btn-run-again")).toBeVisible();
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(800);
     await page.screenshot({ path: "docs/screenshots/mobile-portrait-result.png" });
     expect(errors).toEqual([]);
     await context.close();

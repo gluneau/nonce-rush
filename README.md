@@ -149,7 +149,7 @@ Quality presets:
 - **Medium** — DPR cap 1.5, FXAA, bloom 0.36 @ 0.45 scale, 640 blocks, 360 dust, 1 star layer.
 - **Low** — DPR cap 1, no FXAA, bloom 0.32 @ 0.38 scale, 330 blocks, 160 dust.
 
-Initial payload: ~780 KB JS (~200 KB gzip), ~10 KB gzipped CSS, three self-hosted WOFF2 fonts (~103 KB total). No runtime network calls after load.
+Initial payload: ~748 KB JS (~195 KB gzip), ~53 KB CSS (~11 KB gzip), three self-hosted WOFF2 fonts (~103 KB total) plus the social card/icons. No runtime network calls after load.
 
 ---
 

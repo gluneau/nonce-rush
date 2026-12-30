@@ -178,10 +178,10 @@ test.describe("Nonce Rush — desktop", () => {
     expect(s.sim.time).toBeLessThan(3);
 
     // 8. Finish the block with the benchmark autopilot.
-    await page.screenshot({ path: "docs/screenshots/desktop-gameplay.png" });
+    await page.screenshot({ path: "docs/screenshots/desktop-run-go.png" });
     await page.evaluate(() => (window as any).__NONCE_RUSH__.finishWithBot());
     await page.waitForFunction(() => (window as any).__NONCE_RUSH__.state().phase === "finish", null, { timeout: 10000 });
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(1350);
     await page.screenshot({ path: "docs/screenshots/desktop-finish.png" });
     await waitForPhase(page, "result", 15000);
     await expect(page.locator("#app")).toHaveAttribute("data-screen", "result");
@@ -193,6 +193,7 @@ test.describe("Nonce Rush — desktop", () => {
     await expect(page.locator("#result-board .is-you")).toContainText("YOU");
     await expect(page.locator("#result-splits .split")).toHaveCount(2);
     expect((await state(page)).runs).toBe(1);
+    await page.waitForTimeout(850);
     await page.screenshot({ path: "docs/screenshots/desktop-result.png" });
 
     // 9. Share copies a challenge link to the clipboard.
@@ -274,7 +275,7 @@ test.describe("Nonce Rush — desktop (pinned high quality visuals)", () => {
     const errors = collectErrors(page);
     await pinQuality(page, "high");
     await openGame(page);
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(900);
     expect((await state(page)).quality).toBe("high");
     await page.screenshot({ path: "docs/screenshots/desktop-title.png" });
     expect(errors).toEqual([]);

@@ -2479,6 +2479,10 @@ input[type="range"]::-moz-range-thumb {
 #app[data-touch="true"] .desktop-only {
   display: none !important;
 }
+/* Keyboard key hints are noise on phones. */
+#app[data-touch="true"] .key-chip {
+  display: none !important;
+}
 
 /* --------------------------------------------------------------- responsive -- */
 
