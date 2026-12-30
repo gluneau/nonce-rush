@@ -167,15 +167,21 @@ test.describe("Nonce Rush — desktop", () => {
     const resumed = await state(page);
     expect(resumed.sim.time).toBeGreaterThan(pausedB.sim.time);
 
-    // 7. Pause button + restart from pause works (returns to countdown).
+    // 7. Pause button + Instant Retry from pause: no countdown, straight back to a clean live run.
     await page.locator("#btn-pause").click();
     await expect(page.locator("#modal-pause")).toBeVisible();
+    const restartAt = Date.now();
     await page.locator("#btn-restart-pause").click();
-    await page.waitForSelector('#app[data-screen="countdown"]');
+    await page.waitForSelector('#app[data-screen="running"]', { timeout: 1000 });
+    expect(Date.now() - restartAt).toBeLessThan(1000);
     await expect(page.locator("#modal-pause")).toBeHidden();
-    await waitForPhase(page, "running", 15000);
+    await expect(page.locator("#countdown")).toHaveText("");
+    await page.waitForTimeout(120);
     s = await state(page);
-    expect(s.sim.time).toBeLessThan(3);
+    expect(s.sim.time).toBeLessThan(1.2);
+    expect(s.sim.banked).toBe(0);
+    expect(s.sim.unconfirmed).toBe(0);
+    expect(s.perks ?? s.sim.perks).toEqual([]);
 
     // 8. Finish the block with the benchmark autopilot.
     await page.screenshot({ path: "docs/screenshots/desktop-run-go.png" });
@@ -212,11 +218,18 @@ test.describe("Nonce Rush — desktop", () => {
     await expect(page.locator("#modal-leaderboard")).toBeHidden();
     await expect(page.locator("#result-screen")).toBeVisible();
 
-    // 11. R restarts the same block, then pause -> quit to title shows the new PB.
+    // 11. R triggers Instant Retry on the same block (no countdown, clean reset), then quit to title.
+    const retryAt = Date.now();
     await page.keyboard.press("KeyR");
-    await page.waitForSelector('#app[data-screen="countdown"]');
-    await waitForPhase(page, "running", 15000);
-    expect((await state(page)).sim.time).toBeLessThan(3);
+    await page.waitForSelector('#app[data-screen="running"]', { timeout: 1000 });
+    expect(Date.now() - retryAt).toBeLessThan(1000);
+    await expect(page.locator("#result-screen")).toBeHidden();
+    await page.waitForTimeout(60);
+    const retried = await state(page);
+    expect(retried.sim.time).toBeLessThan(2.5);
+    expect(retried.sim.finished).toBe(false);
+    expect(retried.sim.score).toBe(0);
+    expect(retried.sim.perks).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(page.locator("#modal-pause")).toBeVisible();
     await page.locator("#btn-quit-pause").click();
@@ -226,25 +239,167 @@ test.describe("Nonce Rush — desktop", () => {
     expect(errors).toEqual([]);
   });
 
-  test("benchmark autopilot completes a full live run in real time", async ({ page }) => {
+  test("benchmark autopilot completes a full live run in real time with drafts, ghost and So Close", async ({ page }) => {
     test.setTimeout(150000);
     await page.locator("#btn-start").click();
     await waitForPhase(page, "running", 15000);
-    await page.evaluate(() => (window as any).__NONCE_RUSH__.autoplay(true));
+    // Autopilot drives real-time; drafts auto-pick the first card so both mid-run drafts are exercised.
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.autoplay(true, true));
     await page.waitForTimeout(1500);
     const mid = await state(page);
     expect(mid.sim.s).toBeGreaterThan(20);
     await waitForPhase(page, "result", 95000);
     const s = await state(page);
     expect(s.sim.finished).toBe(true);
-    expect(s.sim.finishTime).toBeGreaterThan(40);
-    expect(s.sim.finishTime).toBeLessThan(43);
+    expect(s.sim.finishTime).toBeGreaterThan(34);
+    expect(s.sim.finishTime).toBeLessThan(s.parTime);
     expect(s.sim.nonces).toBe(3);
     expect(s.phase).toBe("result");
+    expect(s.sim.perks).toHaveLength(2);
+    expect(s.perks).toHaveLength(2);
+    // Race Your Ghost: the finished run was recorded at ~20 Hz and saved as this seed's PB ghost.
+    expect(s.ghost?.savedSamples).toBeGreaterThan(40);
+    const ghostStore = await page.evaluate(() => JSON.parse(localStorage.getItem("nonce-rush.ghosts.v1") ?? "{}"));
+    expect(Object.keys(ghostStore).length).toBe(1);
     await expect(page.locator("#result-screen")).toBeVisible();
-    await expect(page.locator("#result-time")).toHaveText(/^00:4[0-2]\.\d{3}$/);
+    await expect(page.locator("#result-time")).toHaveText(/^00:\d\d\.\d{3}$/);
     await expect(page.locator("#result-nonces")).toHaveText("3/3");
+    // So Close panel: goal, target and PB markers with a concrete gap line.
+    await expect(page.locator("#so-close")).toBeVisible();
+    await expect(page.locator("#so-close-kicker")).not.toHaveText("");
+    await expect(page.locator("#so-close-gap")).toContainText(/target/);
+    await expect(page.locator("#so-close-target-l")).toHaveText(/^00:43\.500$/);
+    await expect(page.locator("#so-close-you-l")).toHaveText(/^00:\d\d\.\d{3}$/);
+    // First run on this seed: there is no previous PB yet, so the best marker stays hidden.
+    await expect(page.locator("#so-close-best")).toBeHidden();
+    await expect(page.locator("#so-close-best-l")).toHaveText("—");
     expect(s.runs).toBe(1);
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: "docs/screenshots/desktop-result.png" });
+
+    // Instant Retry: one click, no countdown, PB ghost is loaded and the HUD switches to "PB".
+    const t0 = Date.now();
+    await page.locator("#btn-run-again").click();
+    await page.waitForSelector('#app[data-screen="running"]', { timeout: 1000 });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    await page.waitForTimeout(900);
+    const after = await state(page);
+    expect(after.phase).toBe("running");
+    expect(after.sim.time).toBeLessThan(3);
+    expect(after.ghost?.isPacer).toBe(false);
+    expect(after.ghost?.savedSamples).toBeGreaterThan(40);
+    await expect(page.locator("#hud-ghost")).toContainText("PB");
+  });
+
+  test("Protocol draft pauses the clock, shows three tagged cards with synergy, and applies the pick by keyboard", async ({ page }) => {
+    test.setTimeout(120000);
+    await page.locator("#btn-start").click();
+    await waitForPhase(page, "running", 15000);
+    // Drive with the autopilot but leave the draft overlay open for the player.
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.autoplay(true, false));
+    await waitForPhase(page, "draft", 40000);
+    await expect(page.locator("#draft-overlay")).toBeVisible();
+    await expect(page.locator("#app")).toHaveAttribute("data-draft", "true");
+    await expect(page.locator("#draft-cards .draft-card")).toHaveCount(3);
+    await expect(page.locator("#draft-cards .tag-chip.primary")).toHaveCount(3);
+    expect(await page.locator("#draft-cards .draft-synergy").count()).toBeGreaterThanOrEqual(2);
+    // Timer is paused while drafting.
+    const d1 = await state(page);
+    await page.waitForTimeout(400);
+    const d2 = await state(page);
+    expect(d2.phase).toBe("draft");
+    expect(d2.sim.time).toBeCloseTo(d1.sim.time, 5);
+    expect(d2.draft?.offers).toHaveLength(3);
+    expect(new Set(d2.draft!.offers).size).toBe(3);
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: "docs/screenshots/desktop-draft.png" });
+    const picked = d2.draft!.offers[1];
+    await page.keyboard.press("Digit2");
+    await waitForPhase(page, "running", 5000);
+    await expect(page.locator("#draft-overlay")).toBeHidden();
+    const afterPick = await state(page);
+    expect(afterPick.sim.perks).toContain(picked);
+    // Now let the autopilot auto-pick the second draft and finish the block.
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.autoplay(true, true));
+    await waitForPhase(page, "result", 90000);
+    const done = await state(page);
+    expect(done.sim.finished).toBe(true);
+    expect(done.sim.perks).toHaveLength(2);
+    await expect(page.locator("#result-screen")).toBeVisible();
+  });
+
+  test("Protocol HUD: keyboard B/E/Q and HUD buttons drive bank, shield, pulse and chest reveal", async ({ page }) => {
+    await page.locator("#btn-start").click();
+    await waitForPhase(page, "running", 15000);
+
+    // Bank via HUD button after seeding an unconfirmed pot.
+    await page.evaluate(() => {
+      const g = (window as any).__game;
+      g.sim.unconfirmed = 420;
+    });
+    await page.waitForTimeout(80);
+    await expect(page.locator("#hud-pot")).toHaveText("420");
+    await expect(page.locator("#hud-bank-btn")).toHaveClass(/is-ready/);
+    await page.locator("#hud-bank-btn").click();
+    await page.waitForTimeout(80);
+    expect((await state(page)).sim.banked).toBeGreaterThanOrEqual(420);
+    expect((await state(page)).sim.unconfirmed).toBe(0);
+    await expect(page.locator("#hud-banked")).not.toHaveText("0");
+    await expect(page.locator("#hud-toasts")).toContainText("BANKED");
+
+    // Shield via Q shares Ion: 25 start + 60 = 85, press Q -> shield active, ion 35.
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.giveIon(60));
+    await page.keyboard.press("KeyQ");
+    await page.waitForTimeout(100);
+    let st = await state(page);
+    expect(st.sim.shield).toBe(1);
+    expect(st.sim.ion).toBe(35);
+    await expect(page.locator("#hud-shield-state")).toHaveText("ACTIVE");
+    // Pulse before the Genesis gate is explicitly locked, even with Ion in the bar.
+    await page.keyboard.press("KeyE");
+    await page.waitForTimeout(100);
+    await expect(page.locator("#hud-toasts")).toContainText("ION LATCH LOCKED");
+    await expect(page.locator("#hud-pulse-state")).toHaveText("LOCKED");
+    // Once the Ion Latch is online, the same 35 Ion is not enough for Pulse (shared resource).
+    await page.evaluate(() => {
+      (window as any).__game.sim.pulseUnlocked = true;
+    });
+    await page.keyboard.press("KeyE");
+    await page.waitForTimeout(100);
+    await expect(page.locator("#hud-toasts")).toContainText("PULSE NEEDS 50 ION");
+    // Top up and fire: Ion drops by 50, no targets in range, button stays READY.
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.giveIon(100));
+    await page.keyboard.press("KeyE");
+    await page.waitForTimeout(100);
+    st = await state(page);
+    expect(st.sim.ion).toBe(50);
+    await expect(page.locator("#hud-toasts")).toContainText("ION PULSE");
+    await expect(page.locator("#hud-pulse-state")).toHaveText("READY");
+
+    // Chest reveal overlay (short, non-blocking; jackpot variant styled distinctly).
+    await page.evaluate(() => (window as any).__game.ui.showChestReveal(true, 1296, 50));
+    await expect(page.locator("#chest-reveal")).toBeVisible();
+    await expect(page.locator("#chest-result")).toHaveText("…");
+    await page.waitForTimeout(650);
+    await expect(page.locator("#chest-result")).toContainText("JACKPOT +1,296 POT");
+    await expect(page.locator("#chest-reveal")).toHaveClass(/is-jackpot/);
+    await page.waitForTimeout(1900);
+    await expect(page.locator("#chest-reveal")).toBeHidden();
+
+    // Overdrive banner + sync meter live state (seed overdrive timer through the live sim).
+    await page.evaluate(() => {
+      const g = (window as any).__game;
+      g.sim.overdriveTimer = 8.5;
+      g.debugFrozen = true;
+    });
+    await page.waitForTimeout(140);
+    await expect(page.locator("#overdrive")).toBeVisible();
+    await expect(page.locator("#overdrive-time")).toContainText("s");
+    await expect(page.locator(".hud-sync-meter")).toBeVisible();
+    await expect(page.locator("#hud-sync-fill")).toHaveCount(1);
+    await page.evaluate(() => {
+      (window as any).__game.debugFrozen = false;
+    });
   });
 
   test("challenge link auto-starts the exact shared seed", async ({ page }) => {
@@ -278,6 +433,14 @@ test.describe("Nonce Rush — desktop (pinned high quality visuals)", () => {
     await page.waitForTimeout(900);
     expect((await state(page)).quality).toBe("high");
     await page.screenshot({ path: "docs/screenshots/desktop-title.png" });
+
+    // Mid-run gameplay capture with the full Protocol 21 HUD (autopilot drives).
+    await page.locator("#btn-start").click();
+    await waitForPhase(page, "running", 15000);
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.autoplay(true, true));
+    await page.waitForFunction(() => (window as any).__NONCE_RUSH__.state().sim.s > 140, null, { timeout: 25000 });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: "docs/screenshots/desktop-gameplay.png" });
     expect(errors).toEqual([]);
   });
 });

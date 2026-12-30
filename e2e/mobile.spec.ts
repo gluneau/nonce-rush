@@ -154,13 +154,97 @@ test.describe("Nonce Rush — mobile landscape (844×390, touch)", () => {
     await page.locator("#btn-share").tap();
     await expect(page.locator("#global-toast")).toBeVisible();
 
-    // Run Again restarts via touch.
+    // So Close panel fits in landscape and shows goal/target/PB markers.
+    await expect(page.locator("#so-close")).toBeVisible();
+    await expect(page.locator("#so-close-gap")).toContainText("target");
+    const scBox = await page.locator("#so-close").boundingBox();
+    expect(scBox).not.toBeNull();
+    expect(scBox!.y + scBox!.height).toBeLessThanOrEqual(390);
+    expect(scBox!.x + scBox!.width).toBeLessThanOrEqual(844);
+
+    // Run Again is an Instant Retry: straight back to running, no countdown.
+    const t0 = Date.now();
     await page.locator("#btn-run-again").tap();
-    await page.waitForSelector('#app[data-screen="countdown"]', { timeout: 5000 });
-    await waitForPhase(page, "running", 20000);
+    await page.waitForSelector('#app[data-screen="running"]', { timeout: 1000 });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    await expect(page.locator("#countdown")).toHaveText("");
+    await page.waitForTimeout(100);
     const s = await state(page);
-    expect(s.sim.time).toBeLessThan(4);
+    expect(s.sim.time).toBeLessThan(1.2);
+    expect(s.sim.score).toBe(0);
     await expect(page.locator("#touch-controls")).toBeVisible();
+    await expect(page.locator("#touch-actions")).toBeVisible();
+  });
+
+  test("Protocol touch deck: BANK, SHIELD, Sync meter, draft overlay and result fit on a phone", async ({ page }) => {
+    test.setTimeout(120000);
+    await pinQuality(page, "low");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector('#app[data-screen="title"]', { timeout: 25000 });
+    await tapStart(page);
+
+    // Action deck and Sync meter are on-screen and inside the viewport.
+    await expect(page.locator("#touch-actions")).toBeVisible();
+    for (const id of ["#touch-bank", "#touch-pulse", "#touch-shield", "#touch-sync-box"]) {
+      const box = await page.locator(id).boundingBox();
+      expect(box, id).not.toBeNull();
+      expect(box!.x, id).toBeGreaterThanOrEqual(0);
+      expect(box!.y, id).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width, id).toBeLessThanOrEqual(844);
+      expect(box!.y + box!.height, id).toBeLessThanOrEqual(390);
+    }
+    await expect(page.locator("#hud-protocol")).toBeHidden();
+
+    // BANK button taps through: seed an unconfirmed pot, tap BANK, pot moves to banked.
+    await page.evaluate(() => {
+      (window as any).__game.sim.unconfirmed = 360;
+    });
+    await page.waitForTimeout(80);
+    await expect(page.locator("#touch-pot")).toHaveText("360");
+    await expect(page.locator("#touch-bank")).toHaveClass(/is-ready/);
+    await page.locator("#touch-bank").tap();
+    await page.waitForTimeout(90);
+    let st = await state(page);
+    expect(st.sim.banked).toBeGreaterThanOrEqual(360);
+    expect(st.sim.unconfirmed).toBe(0);
+
+    // SHIELD button taps through: 85 Ion -> shield active, 35 Ion left; PULSE then denied for Ion.
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.giveIon(60));
+    await page.locator("#touch-shield").tap();
+    await page.waitForTimeout(90);
+    st = await state(page);
+    expect(st.sim.shield).toBe(1);
+    expect(st.sim.ion).toBe(35);
+    await expect(page.locator("#touch-shield")).toHaveClass(/is-active/);
+    await page.locator("#touch-pulse").tap();
+    await page.waitForTimeout(90);
+    // Ion Latch is still offline before the Genesis gate, so Pulse reports locked first.
+    await expect(page.locator("#hud-toasts")).toContainText("ION LATCH LOCKED");
+    await expect(page.locator("#touch-pulse-state")).toHaveText("LOCK");
+
+    // Draft overlay on a phone: autopilot drives without auto-picking; tap the first card.
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.autoplay(true, false));
+    await waitForPhase(page, "draft", 45000);
+    await expect(page.locator("#draft-overlay")).toBeVisible();
+    await expect(page.locator("#draft-cards .draft-card")).toHaveCount(3);
+    for (let i = 0; i < 3; i++) {
+      const box = await page.locator("#draft-cards .draft-card").nth(i).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(844);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(390);
+    }
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: "docs/screenshots/mobile-draft.png" });
+    const offers = (await state(page)).draft!.offers;
+    await page.locator("#draft-cards .draft-card").first().tap();
+    await waitForPhase(page, "running", 5000);
+    await expect(page.locator("#draft-overlay")).toBeHidden();
+    expect((await state(page)).sim.perks).toEqual([offers[0]]);
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.autoplay(true, true));
+    await page.evaluate(() => (window as any).__NONCE_RUSH__.finishWithBot());
+    await waitForPhase(page, "result", 20000);
+    await expect(page.locator("#result-screen")).toBeVisible();
   });
 });
 

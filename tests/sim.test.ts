@@ -37,14 +37,24 @@ function testTrack(overrides: Partial<TrackData> = {}): TrackData {
     barriers: [],
     walls: [],
     sweepers: [],
+    bulwarks: [],
+    spitters: [],
+    zippers: [],
     gaps: [],
     boosts: [],
     sats: [],
+    feePackets: [],
     nonces: [],
+    chests: [],
+    vaults: [],
+    shortcut: null,
+    overdrivePickup: null,
+    rests: [],
     length: 200,
     finishS: 200,
-    parTime: 20,
-    targetSplits: [5, 10],
+    // Generous par keeps the Comeback Wind at zero in isolated unit tests.
+    parTime: 1000,
+    targetSplits: [300, 600],
     ...overrides,
   };
 }
@@ -335,9 +345,14 @@ describe("RunSim gaps, respawn, pickups and finish", () => {
     expect(sim.sats).toBe(3);
     expect(sim.combo).toBe(3);
     expect(sim.maxCombo).toBe(3);
+    // Sync: base grows with the streak (25, 28, 31) and the raised multiplier applies (1.04, 1.08, 1.12).
     const gains = events.filter((e) => e.type === "sat").map((e) => (e as Extract<SimEvent, { type: "sat" }>).gain);
-    expect(gains).toEqual([25, 26, 27]);
-    expect(sim.score).toBe(78);
+    expect(gains).toEqual([26, 30, 35]);
+    expect(sim.score).toBe(91);
+    expect(sim.banked).toBe(0);
+    expect(sim.unconfirmed).toBe(91);
+    expect(sim.comboTimer).toBeGreaterThan(1.0);
+    expect(sim.comboTimer).toBeLessThanOrEqual(2.2);
   });
 
   it("does not collect a raised sat from the ground", () => {
@@ -353,7 +368,8 @@ describe("RunSim gaps, respawn, pickups and finish", () => {
     const events: SimEvent[] = [];
     stepFor(sim, 2.5, () => ({}), (e) => events.push(...e));
     expect(sim.nonces).toBe(1);
-    expect(sim.score).toBe(500);
+    // Nonce raises Sync by +2 before its 500 base is multiplied (1.08×).
+    expect(sim.score).toBe(540);
     expect(events.some((e) => e.type === "nonce" && e.index === 1)).toBe(true);
   });
 
@@ -428,6 +444,9 @@ describe("RunSim gaps, respawn, pickups and finish", () => {
         jumpPressed: phase === 2 && i % 11 === 0,
         jumpHeld: (i % 23) < 10,
         dashPressed: phase === 4 && i % 31 === 0,
+        bankPressed: phase === 0 && i % 53 === 0,
+        pulsePressed: phase === 2 && i % 61 === 0,
+        shieldPressed: phase === 3 && i % 67 === 0,
       });
       expect(Number.isFinite(sim.s)).toBe(true);
       expect(Number.isFinite(sim.x)).toBe(true);

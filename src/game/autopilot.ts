@@ -9,6 +9,7 @@
 import { GRAVITY, JUMP_V, DOUBLE_JUMP_V, NO_INPUT, RunSim, type SimInput } from "./sim";
 import { LANE_X, sweeperX, type Lane, type TrackData } from "./track";
 import { clamp } from "./rng";
+import type { SimEvent } from "./sim";
 
 const HORIZON = 62;
 const LANES: Lane[] = [-1, 0, 1];
@@ -28,7 +29,16 @@ export class Autopilot {
   decide(sim: RunSim): SimInput {
     if (sim.finished || sim.falling) return { ...NO_INPUT, jumpHeld: true };
 
-    const input: SimInput = { leftPressed: false, rightPressed: false, jumpHeld: true, jumpPressed: false, dashPressed: false };
+    const input: SimInput = {
+      leftPressed: false,
+      rightPressed: false,
+      jumpHeld: true,
+      jumpPressed: false,
+      dashPressed: false,
+      bankPressed: false,
+      pulsePressed: false,
+      shieldPressed: false,
+    };
 
     const want = this.chooseLane(sim);
     if (want < sim.lane) input.leftPressed = true;
@@ -46,6 +56,27 @@ export class Autopilot {
       if (d < -0.5 || d > triggerDist + 2) continue;
       if (Math.abs(sim.x - b.x) > 1.42) continue;
       if (d <= triggerDist && sim.jumpCount === 0 && (sim.grounded || sim.coyoteTimer > 0)) shouldJump = true;
+    }
+
+    // Spitters (Ranged): if we cannot avoid the lane, jump clean over the hovering eye.
+    for (const sp of sim.track.spitters) {
+      if (sim.defeatedSpitters.has(sp.id)) continue;
+      const d = sp.s - sim.s;
+      if (d < -0.5 || d > triggerDist + 2) continue;
+      if (Math.abs(sim.x - sp.x) > 1.42) continue;
+      if (d <= triggerDist && sim.jumpCount === 0 && (sim.grounded || sim.coyoteTimer > 0)) shouldJump = true;
+    }
+
+    // Zippers (Fast): jump to stomp them before they reach us.
+    for (const z of sim.track.zippers) {
+      if (sim.defeatedZippers.has(z.id)) continue;
+      const st = sim.zipperStates.get(z.id);
+      if (!st || st.dead) continue;
+      const zs = st.active ? st.s : z.s;
+      const d = zs - sim.s;
+      if (d < -0.5 || d > triggerDist + 6) continue;
+      if (Math.abs(sim.x - z.x) > 1.42) continue;
+      if (d <= triggerDist + 2.5 && sim.jumpCount === 0 && (sim.grounded || sim.coyoteTimer > 0)) shouldJump = true;
     }
 
     // Gaps: jump lead is clamped so the landing always clears the far lip.
@@ -100,7 +131,7 @@ export class Autopilot {
       }
     }
     if (this.flashy && sim.dashCooldown <= 0 && sim.grounded && sim.s > 70) {
-      // Only dash on a clear straight with no jumpable obstacle nearby.
+      // Only dash on a clear straight with no jumpable obstacle or counter-enemy nearby.
       let blocked = false;
       for (const o of sim.track.obstacles) {
         const d = o.s - sim.s;
@@ -110,6 +141,15 @@ export class Autopilot {
       for (const g of sim.track.gaps) {
         if (g.s - sim.s > -2 && g.s - sim.s < 24) blocked = true;
       }
+      for (const b of sim.track.bulwarks) if (!sim.defeatedBulwarks.has(b.id) && b.s - sim.s > -2 && b.s - sim.s < 30) blocked = true;
+      for (const sp of sim.track.spitters) if (!sim.defeatedSpitters.has(sp.id) && sp.s - sim.s > -2 && sp.s - sim.s < 30) blocked = true;
+      for (const z of sim.track.zippers) {
+        if (sim.defeatedZippers.has(z.id)) continue;
+        const st = sim.zipperStates.get(z.id);
+        const zs = st?.active ? st.s : z.s;
+        if (zs - sim.s > -2 && zs - sim.s < 30) blocked = true;
+      }
+      for (const v of sim.track.vaults) if (Math.abs(v.s - sim.s) < 12) blocked = true;
       if (!blocked) input.dashPressed = true;
     }
 
@@ -125,12 +165,31 @@ export class Autopilot {
     for (const lane of LANES) {
       const lx = LANE_X[lane];
 
-      // Nearest wall in this lane.
+      // Nearest un-jumpable blocker in this lane: firewall, Heavy Bulwark, Ranged Spitter or active Fast Zipper.
       let wallD = HORIZON;
       for (const w of sim.track.walls) {
         if (sim.brokenObstacles.has(w.id) || w.lane !== lane) continue;
         const d = w.s - s;
         if (d > -0.5 && d < wallD) wallD = Math.max(0, d);
+      }
+      for (const b of sim.track.bulwarks) {
+        if (sim.defeatedBulwarks.has(b.id) || b.lane !== lane) continue;
+        const d = b.s - s;
+        if (d > -0.7 && d < wallD) wallD = Math.max(0, d);
+      }
+      for (const sp of sim.track.spitters) {
+        if (sim.defeatedSpitters.has(sp.id) || sp.lane !== lane) continue;
+        const d = sp.s - s;
+        if (d > -0.8 && d < wallD) wallD = Math.max(0, d);
+      }
+      for (const z of sim.track.zippers) {
+        if (sim.defeatedZippers.has(z.id) || z.lane !== lane) continue;
+        const st = sim.zipperStates.get(z.id);
+        if (st?.dead) continue;
+        // Zippers rush toward the runner, so look a little further down-chain for them.
+        const zs = st?.active ? st.s : z.s;
+        const d = zs - s;
+        if (d > -1.0 && d < wallD) wallD = Math.max(0, d);
       }
 
       // Nearest barrier in this lane (jumpable, but nicer to avoid when free).
@@ -157,15 +216,31 @@ export class Autopilot {
       // Mild hysteresis so we do not twitch between equal lanes.
       if (lane === sim.lane) score += 12;
 
-      // Chase the next nonce if its lane is clear of walls up to the pickup.
+      // Chase the next nonce if its lane is clear of un-jumpable blockers up to the pickup.
+      // Hazards *after* the nonce do not matter: the bot can collect, then switch lanes.
       if (nextNonce && lane === nextNonce.lane) {
         let blockedBefore = false;
+        const limit = nextNonce.s - 2.4;
         for (const w of sim.track.walls) {
           if (sim.brokenObstacles.has(w.id) || w.lane !== lane) continue;
-          const d = w.s - s;
-          if (d > -0.5 && w.s < nextNonce.s - 2.6) blockedBefore = true;
+          if (w.s > s - 0.5 && w.s < limit) blockedBefore = true;
         }
-        if (!blockedBefore) score += 520;
+        for (const b of sim.track.bulwarks) {
+          if (sim.defeatedBulwarks.has(b.id) || b.lane !== lane) continue;
+          if (b.s > s - 0.5 && b.s < limit) blockedBefore = true;
+        }
+        for (const sp of sim.track.spitters) {
+          if (sim.defeatedSpitters.has(sp.id) || sp.lane !== lane) continue;
+          if (sp.s > s - 0.5 && sp.s < limit) blockedBefore = true;
+        }
+        for (const z of sim.track.zippers) {
+          if (sim.defeatedZippers.has(z.id) || z.lane !== lane) continue;
+          const st = sim.zipperStates.get(z.id);
+          if (st?.dead) continue;
+          const zs = st?.active ? st.s : z.s;
+          if (zs > s - 1.0 && zs < limit) blockedBefore = true;
+        }
+        if (!blockedBefore) score += 1050;
       }
 
       if (score > bestScore) {

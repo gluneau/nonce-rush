@@ -6,7 +6,7 @@
     <title>NONCE RUSH — Outrun the Block</title>
     <meta
       name="description"
-      content="Nonce Rush is a cinematic 3D WebGL speedrun game. One block. One nonce. Outrun the chain in 45 seconds — on desktop or mobile."
+      content="Nonce Rush is a cinematic 3D WebGL roguelite speedrun. Bank your pot, draft protocols, counter three enemy classes, race your ghost and seal the block in ~45 seconds — on desktop or mobile."
     />
     <meta name="theme-color" content="#05070c" />
     <meta name="color-scheme" content="dark" />
@@ -15,12 +15,12 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="NONCE RUSH — Outrun the Block" />
-    <meta property="og:description" content="A 45-second cinematic 3D WebGL speedrun. Three nonces. One block seal. No download." />
+    <meta property="og:description" content="A ~45-second cinematic 3D WebGL roguelite speedrun. Bank your pot, draft protocols, counter enemy classes, race the ghost. No download." />
     <meta property="og:image" content="https://gluneau.github.io/nonce-rush/og.png" />
     <meta property="og:url" content="https://gluneau.github.io/nonce-rush/" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="NONCE RUSH — Outrun the Block" />
-    <meta name="twitter:description" content="A 45-second cinematic 3D WebGL speedrun. Three nonces. One block seal. No download." />
+    <meta name="twitter:description" content="A ~45-second cinematic 3D WebGL roguelite speedrun. Bank your pot, draft protocols, counter enemy classes, race the ghost. No download." />
     <meta name="twitter:image" content="https://gluneau.github.io/nonce-rush/og.png" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
@@ -59,6 +59,9 @@
       <symbol id="i-nonce" viewBox="0 0 24 24"><path d="M12 2.2 20.5 7v10L12 21.8 3.5 17V7z" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M12 6.5 16.8 9.3v5.4L12 17.5l-4.8-2.8V9.3z" fill="currentColor" /></symbol>
       <symbol id="i-sat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="2" /><path d="M12 6.6v10.8M15.2 8.9c-.7-.8-1.8-1.2-3.2-1.2-2 0-3.2 1-3.2 2.3 0 3.2 6.6 1.4 6.6 4.6 0 1.4-1.3 2.4-3.4 2.4-1.5 0-2.8-.5-3.5-1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" /></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-bank" viewBox="0 0 24 24"><path d="M3.8 9.2 12 4l8.2 5.2v1.2H3.8zM5.4 10.4v6.8M9.6 10.4v6.8M14.4 10.4v6.8M18.6 10.4v6.8M3.8 19.4h16.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-pulse" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2" fill="currentColor" /><path d="M7.4 7.4a6.5 6.5 0 0 0 0 9.2M16.6 7.4a6.5 6.5 0 0 1 0 9.2M4.4 4.4a10.8 10.8 0 0 0 0 15.2M19.6 4.4a10.8 10.8 0 0 1 0 15.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 19 6v5.4c0 4.4-2.9 7.8-7 9.6-4.1-1.8-7-5.2-7-9.6V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><path d="m8.6 12 2.4 2.4 4.4-4.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></symbol>
     </svg>
 
     <div id="app" data-screen="loading" data-touch="false">
@@ -105,7 +108,7 @@
             </h1>
             <p class="hero-tagline hero-stagger" style="--i: 2">One block. One nonce. <strong>Outrun the chain.</strong></p>
             <p class="hero-sub hero-stagger" style="--i: 3">
-              A 45-second race through the mempool. Find all three nonces, smash the firewalls, and seal the block before the target closes.
+              A 45-second roguelite sprint through the mempool. Bank your pot, draft protocols, counter three enemy classes, latch the vaults, and seal the block before the target closes.
             </p>
             <div class="hero-cta hero-stagger" style="--i: 4">
               <button class="btn btn-primary btn-xl" id="btn-start">
@@ -160,6 +163,7 @@
             <div class="hud-time" id="hud-time">00:00.000</div>
             <div class="hud-delta-row">
               <span class="delta-chip" id="hud-delta">−0.000 vs target</span>
+              <span class="ghost-chip" id="hud-ghost">PACER +0.00</span>
             </div>
           </div>
           <div class="hud-right">
@@ -176,24 +180,75 @@
           </div>
         </div>
 
+        <!-- Desktop Protocol panel: Press Your Luck pot, bank, Ion, Pulse, Shield -->
+        <div class="hud-protocol" id="hud-protocol" aria-label="Protocol resources">
+          <div class="protocol-row protocol-pot-row">
+            <div class="protocol-pot">
+              <span class="hud-label">UNCONFIRMED</span>
+              <strong id="hud-pot">0</strong>
+              <small>BANKED <span id="hud-banked">0</span></small>
+            </div>
+            <button class="ability-btn bank-btn" id="hud-bank-btn" data-hud-act="bank" title="Bank your unconfirmed pot (B)" type="button">
+              <kbd>B</kbd><span>BANK</span>
+            </button>
+          </div>
+          <div class="protocol-row protocol-ion-row">
+            <span class="hud-label">ION</span>
+            <div class="ion-bar"><i id="hud-ion-fill"></i></div>
+            <span class="ion-num" id="hud-ion-num">25</span>
+          </div>
+          <div class="protocol-row protocol-abilities-row">
+            <button class="ability-btn" id="hud-pulse-btn" data-hud-act="pulse" title="Ion Latch Pulse (E) — destroys Heavy Bulwarks and latches Ion Vaults" type="button">
+              <kbd>E</kbd><span>PULSE</span><em id="hud-pulse-state">LOCKED</em>
+            </button>
+            <button class="ability-btn" id="hud-shield-btn" data-hud-act="shield" title="Cold Shield (Q) — absorbs one hazard or gap" type="button">
+              <kbd>Q</kbd><span>SHIELD</span><em id="hud-shield-state">READY</em>
+            </button>
+          </div>
+        </div>
+
+        <div id="overdrive" class="overdrive" hidden aria-live="polite">
+          <div class="od-head">
+            <span class="od-label">OVERDRIVE</span>
+            <span class="od-sub">UNSTOPPABLE · 2× POT</span>
+            <span class="od-time" id="overdrive-time">10.0</span>
+          </div>
+          <div class="od-bar"><i id="overdrive-fill"></i></div>
+        </div>
+
         <div class="hud-toasts" id="hud-toasts" aria-live="polite"></div>
+
+        <div id="chest-reveal" class="chest-reveal" hidden aria-live="polite">
+          <div class="chest-glyph" id="chest-glyph">?</div>
+          <div class="chest-copy">
+            <span class="mono-label" id="chest-kicker">MEMPOOL CHEST</span>
+            <strong id="chest-result">OPENING…</strong>
+          </div>
+        </div>
 
         <div class="hud-bottom">
           <div class="hud-sector">
             <span class="hud-label" id="hud-sector-num">SECTOR 01</span>
             <span class="hud-sector-name" id="hud-sector-name">MEMPOOL</span>
+            <span class="hud-sector-phase" id="hud-sector-phase">SURGE</span>
+            <span class="hud-zone" id="hud-zone">ZONE 0/5 · OPEN</span>
           </div>
           <div class="hud-progress-wrap">
-            <div class="hud-progress-labels"><span>GENESIS</span><span id="hud-progress-pct">0%</span><span>BLOCK SEAL</span></div>
+            <div class="hud-progress-labels">
+              <span>GENESIS</span>
+              <span class="hud-progress-mid"><span id="hud-progress-pct">0%</span><span class="hud-zone-mobile" id="hud-zone-mobile"></span></span>
+              <span>BLOCK SEAL</span>
+            </div>
             <div class="hud-progress" id="hud-progress">
               <div class="hud-progress-fill" id="hud-progress-fill"></div>
               <div class="hud-progress-ticks" id="hud-progress-ticks"></div>
+              <div class="hud-progress-ghost" id="hud-ghost-dot" title="Ghost"></div>
               <div class="hud-progress-dot" id="hud-progress-dot"></div>
             </div>
           </div>
           <div class="hud-stats">
             <div class="hud-stat"><span class="hud-label">HASHRATE</span><span class="hud-stat-v"><span id="hud-speed">000.0</span> <small>TH/s</small></span></div>
-            <div class="hud-stat hud-stat-combo"><span class="hud-label">SYNC</span><span class="hud-stat-v" id="hud-combo">×0</span></div>
+            <div class="hud-stat hud-stat-combo"><span class="hud-label">SYNC</span><span class="hud-stat-v" id="hud-combo">×0</span><span class="hud-sync-meter"><i id="hud-sync-fill"></i></span></div>
             <div class="hud-stat hud-stat-dash"><span class="hud-label">DASH</span><span class="hud-dash-meter"><i id="hud-dash-fill"></i></span></div>
           </div>
         </div>
@@ -206,10 +261,39 @@
             <button class="touch-btn touch-lane" data-touch="left" aria-label="Move left"><svg><use href="#i-left" /></svg></button>
             <button class="touch-btn touch-lane" data-touch="right" aria-label="Move right"><svg><use href="#i-right" /></svg></button>
           </div>
+          <div id="touch-actions" class="touch-actions" aria-label="Protocol actions">
+            <div class="touch-pot"><span>POT</span><strong id="touch-pot">0</strong></div>
+            <button class="touch-act touch-bank" id="touch-bank" data-touch-act="bank" aria-label="Bank unconfirmed pot" type="button">
+              <svg><use href="#i-bank" /></svg><span>BANK</span>
+            </button>
+            <button class="touch-act touch-pulse" id="touch-pulse" data-touch-act="pulse" aria-label="Ion Pulse" type="button">
+              <svg><use href="#i-pulse" /></svg><span>PULSE</span><em id="touch-pulse-state">LOCK</em>
+            </button>
+            <button class="touch-act touch-shield" id="touch-shield" data-touch-act="shield" aria-label="Ion Shield" type="button">
+              <svg><use href="#i-shield" /></svg><span>SHIELD</span>
+            </button>
+            <div class="touch-ion"><span>ION</span><div class="touch-ion-bar"><i id="touch-ion-fill"></i></div></div>
+            <div class="touch-sync" id="touch-sync-box">
+              <span id="touch-sync-label">SYNC</span>
+              <strong id="touch-sync">×0</strong>
+              <div class="touch-sync-bar"><i id="touch-sync-fill"></i></div>
+            </div>
+          </div>
           <div class="touch-group touch-group-right">
             <button class="touch-btn touch-dash" data-touch="dash" aria-label="Dash"><span class="touch-dash-fill" id="touch-dash-fill"></span><svg><use href="#i-bolt" /></svg><span class="touch-label">DASH</span></button>
             <button class="touch-btn touch-jump" data-touch="jump" aria-label="Jump"><svg><use href="#i-up" /></svg><span class="touch-label">JUMP</span></button>
           </div>
+        </div>
+      </section>
+
+      <!-- PROTOCOL DRAFT -->
+      <section id="draft-overlay" class="draft-overlay" hidden aria-label="Protocol draft">
+        <div class="draft-inner">
+          <p class="eyebrow"><span class="eyebrow-line"></span><span id="draft-eyebrow">SECTOR 01 SEALED // PROTOCOL DRAFT</span></p>
+          <h2 class="draft-title" id="draft-title">PICK ONE <span>PROTOCOL</span></h2>
+          <p class="draft-sub" id="draft-sub">RUN CLOCK PAUSED · KEEP ONE · THE OTHER TWO ARE GONE</p>
+          <div class="draft-cards" id="draft-cards"></div>
+          <div class="draft-foot desktop-only">PRESS <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> TO DRAFT · <kbd>ENTER</kbd> QUICK PICK</div>
         </div>
       </section>
 
@@ -243,6 +327,23 @@
               <div><span class="stat-k">MAX SYNC</span><span class="stat-v" id="result-combo">×0</span></div>
               <div><span class="stat-k">REORGS</span><span class="stat-v" id="result-reorgs">0</span></div>
               <div><span class="stat-k">LADDER</span><span class="stat-v" id="result-rank">#1</span></div>
+            </div>
+            <div class="so-close" id="so-close">
+              <div class="so-close-head">
+                <span class="mono-label" id="so-close-kicker">SO CLOSE</span>
+                <span class="so-close-gap" id="so-close-gap">Set a time to start chasing.</span>
+              </div>
+              <div class="so-close-bar">
+                <div class="so-close-fill" id="so-close-fill"></div>
+                <i class="so-mark target" id="so-close-target"></i>
+                <i class="so-mark best" id="so-close-best"></i>
+                <i class="so-mark you" id="so-close-you"></i>
+              </div>
+              <div class="so-close-legend">
+                <span><i class="dot target"></i>TARGET <b id="so-close-target-l">—</b></span>
+                <span><i class="dot best"></i>PB <b id="so-close-best-l">—</b></span>
+                <span><i class="dot you"></i>YOU <b id="so-close-you-l">—</b></span>
+              </div>
             </div>
             <div class="result-actions">
               <button class="btn btn-primary btn-run-again" id="btn-run-again">
@@ -286,39 +387,69 @@
           <h2 id="how-title">HOW TO <span>RUSH</span></h2>
           <div class="how-grid">
             <div class="how-card">
-              <span class="how-step">01</span>
-              <h3>Move &amp; jump</h3>
+              <span class="how-step">01 · MOVE &amp; ACT</span>
+              <h3>Controls</h3>
               <div class="desktop-only control-table">
                 <div><span class="keys"><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></span><span>Switch lane</span></div>
-                <div><span class="keys"><kbd>SPACE</kbd> / <kbd>W</kbd> / <kbd>↑</kbd></span><span>Jump · press twice to double-jump + flip</span></div>
-                <div><span class="keys"><kbd>SHIFT</kbd> / <kbd>S</kbd> / <kbd>↓</kbd></span><span>Dash — shatters firewalls, short cooldown</span></div>
+                <div><span class="keys"><kbd>SPACE</kbd> / <kbd>W</kbd></span><span>Jump · tap twice to double-jump + flip</span></div>
+                <div><span class="keys"><kbd>SHIFT</kbd> / <kbd>S</kbd></span><span>Dash — Fast: breaks Spitters &amp; firewalls</span></div>
+                <div><span class="keys"><kbd>B</kbd></span><span>Bank your unconfirmed pot safely</span></div>
+                <div><span class="keys"><kbd>E</kbd></span><span>Ion Pulse — Ranged: breaks Bulwarks, latches Vaults</span></div>
+                <div><span class="keys"><kbd>Q</kbd></span><span>Ion Shield — absorbs one hazard or gap</span></div>
               </div>
               <div class="touch-only control-table">
                 <div><span class="keys"><kbd>◀</kbd><kbd>▶</kbd></span><span>Switch lane</span></div>
                 <div><span class="keys"><kbd>JUMP</kbd></span><span>Jump · tap again to double-jump</span></div>
-                <div><span class="keys"><kbd>DASH</kbd></span><span>Dash through firewalls &amp; low walls</span></div>
+                <div><span class="keys"><kbd>DASH</kbd></span><span>Fast: breaks Spitters &amp; firewalls</span></div>
+                <div><span class="keys"><kbd>BANK</kbd></span><span>Secure your unconfirmed pot</span></div>
+                <div><span class="keys"><kbd>PULSE</kbd></span><span>Ranged: breaks Bulwarks, latches Vaults</span></div>
+                <div><span class="keys"><kbd>SHIELD</kbd></span><span>Absorbs one hazard or gap</span></div>
               </div>
-              <p class="how-note">Swipe on the play field works too: ← → dodge, ↑ jump, ↓ dash, tap to jump.</p>
+              <p class="how-note">Swipe the play field too: ← → lane, ↑ jump, ↓ dash, tap jump. Pulse &amp; Shield share your Ion meter — earn Ion by collecting, banking and perfect timing.</p>
             </div>
             <div class="how-card">
-              <span class="how-step">02</span>
-              <h3>Read the chain</h3>
+              <span class="how-step">02 · READ THE CHAIN</span>
+              <h3>Hazards &amp; counters</h3>
               <ul class="legend-list">
-                <li><i class="legend-dot amber"></i><span><strong>Low barriers</strong> Jump over them — or dash straight through.</span></li>
-                <li><i class="legend-dot red"></i><span><strong>Firewalls</strong> Tall, jump-proof. Switch lanes or dash to shatter.</span></li>
-                <li><i class="legend-dot red hot"></i><span><strong>Hash sweepers</strong> Red blades crossing lanes. Jump, dodge or dash.</span></li>
-                <li><i class="legend-dot gap"></i><span><strong>Gaps</strong> Jump. If you fall, the chain reorgs you forward (+ time lost).</span></li>
-                <li><i class="legend-dot gold"></i><span><strong>Nonces ×3</strong> One per sector. Collect all three for the top grade.</span></li>
-                <li><i class="legend-dot cyan"></i><span><strong>Boost pads</strong> Free speed. Hit them before the next gap.</span></li>
+                <li><i class="legend-dot amber"></i><span><strong>Low barriers</strong> Jump or Dash. Clean apex = <strong>Perfect Vault</strong> (3×+).</span></li>
+                <li><i class="legend-dot red"></i><span><strong>Firewalls</strong> Dash through, or lane-switch. Late Dash = <strong>Perfect Dash</strong>.</span></li>
+                <li><i class="legend-dot red hot"></i><span><strong>Bulwark</strong> (red square, Heavy) Dash bounces off. Break it with <strong>Pulse</strong> or avoid it.</span></li>
+                <li><i class="legend-dot teal"></i><span><strong>Spitter</strong> (teal diamond, Ranged) Telegraphs a lane beam, strikes, then recovers. <strong>Dash</strong> in close to smash it.</span></li>
+                <li><i class="legend-dot lime"></i><span><strong>Zipper</strong> (lime arrow, Fast) Rushes at you. Dash only phases past — <strong>jump</strong> to stomp it.</span></li>
+                <li><i class="legend-dot gap"></i><span><strong>Gaps &amp; sweepers</strong> Jump or dash. Falling loses your pot and reorgs you forward.</span></li>
+                <li><i class="legend-dot gold"></i><span><strong>High-fee packets</strong> White-gold prisms parked over barriers, gaps and behind firewalls: 3×+ value. Safe sats are always nearby.</span></li>
+                <li><i class="legend-dot cyan"></i><span><strong>Ion Vaults ×3</strong> Locked high cages in Genesis. The Ion Latch (Pulse) arrives at the Sector 02 gate; latch all three within 42 m.</span></li>
+              </ul>
+            </div>
+            <div class="how-card">
+              <span class="how-step">03 · PRESS YOUR LUCK</span>
+              <h3>Pot, Sync &amp; timing</h3>
+              <ul class="legend-list">
+                <li><i class="legend-dot gold"></i><span><strong>Unconfirmed pot</strong> Everything you collect sits in an unbanked pot that grows with every success. Get hit or fall and you lose all of it.</span></li>
+                <li><i class="legend-dot amber"></i><span><strong>Bank anytime</strong> Press <strong>B / BANK</strong> to lock the pot in. It auto-banks at the Block Seal. The pot is your score.</span></li>
+                <li><i class="legend-dot teal"></i><span><strong>Sync meter</strong> Every pickup, vault and shatter refills the 2.2 s streak and raises the multiplier. Let it run dry and Sync drops to ×0.</span></li>
+                <li><i class="legend-dot lime"></i><span><strong>Perfect timing</strong> Cross a barrier near your jump apex for a Perfect Vault, or start a Dash just before impact for a Perfect Dash. ~100 ms window, 3×+ reward, extra Ion &amp; Sync.</span></li>
+              </ul>
+            </div>
+            <div class="how-card">
+              <span class="how-step">04 · SURVIVE THE SPIKES</span>
+              <h3>Draft, Overdrive &amp; zone</h3>
+              <ul class="legend-list">
+                <li><i class="legend-dot cyan"></i><span><strong>Protocol Draft</strong> At each sector seal the clock pauses: pick <strong>1 of 3</strong> upgrades. Each has tags; matching partner tags unlock wild <strong>Synergy</strong> effects.</span></li>
+                <li><i class="legend-dot gold"></i><span><strong>Overdrive core</strong> A rare gold/cyan star in Genesis. Grab it for 10 s of unstoppable contact-shatter, 2× pot, frozen Sync — warning ticks in the final 3 s.</span></li>
+                <li><i class="legend-dot red"></i><span><strong>Closing zone</strong> From 860 m the safe corridor shrinks in five announced steps. Stay inside or the zone bleeds your unconfirmed pot — bank first.</span></li>
+                <li><i class="legend-dot lime"></i><span><strong>Hidden Sidechain</strong> In Sector 02, a cyan/gold ring floats 5 m above the boost pad. Double-jump through it to warp 104–160 m ahead.</span></li>
+                <li><i class="legend-dot amber"></i><span><strong>Mempool chests</strong> Gold <strong>?</strong> crates always give something; 5% are jackpots, guaranteed by the 30th chest.</span></li>
+                <li><i class="legend-dot teal"></i><span><strong>Race your ghost</strong> Your best run returns as a see-through ghost with a live time gap. Behind pace? A Comeback tailwind adds speed, richer pickups and longer boosts until you catch up.</span></li>
               </ul>
             </div>
             <div class="how-card how-wide">
-              <span class="how-step">03</span>
-              <h3>Beat the target</h3>
-              <p>Every run is one block, about 45 seconds. <strong>S</strong> grade needs a sub-target time with all 3 nonces. Your run is stored locally; daily blocks add five house benchmarks to the ladder. Share any result with a challenge link so friends race the exact same track.</p>
+              <span class="how-step">05 · BEAT THE TARGET</span>
+              <h3>Seal the block</h3>
+              <p>Every run is one ~45-second block across MEMPOOL → HASHRATE → GENESIS. <strong>S — Genesis Seal</strong> needs a sub-43.0 s time with all 3 Nonces. Daily blocks add five house benchmark rivals to the local ladder; challenge links let friends race the exact same chain. Your best run is saved as a ghost for next time.</p>
             </div>
           </div>
-          <div class="modal-foot"><span class="mono-label">TIP</span><span>Dash recharges fast. Use it through firewalls for +220 and a big speed spike.</span></div>
+          <div class="modal-foot"><span class="mono-label">PRO TIP</span><span>Let the pot ride through a high-fee packet or a Vault chain — then BANK before the Closing Zone or a counter-enemy. Shield + Insured Vault turns a Mistake into an automatic Escrow.</span></div>
         </div>
       </div>
 

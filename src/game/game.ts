@@ -6,18 +6,29 @@ import * as THREE from "three";
 import { FOG_FAR, FOG_NEAR, PALETTE, QUALITY, detectDefaultQuality, type QualityLevel, type QualityProfile } from "./config";
 import { Autopilot, simulateAutopilot } from "./autopilot";
 import { AudioEngine } from "./audio";
-import { formatDateLabel, formatDelta, formatTime, gradeFor, hashrate, utcDateKey } from "./format";
+import { formatDateLabel, formatDelta, formatInt, formatTime, gradeFor, hashrate, utcDateKey } from "./format";
 import { InputManager } from "./input";
 import { DASH_DURATION, NO_INPUT, RunSim, type SimEvent } from "./sim";
+import { PERKS, autoPickOffer, getDraftOffers, synergyLabelForOffer, type PerkId } from "./draft";
+import { clamp } from "./rng";
 import {
   bestForSeed,
   buildAllTimeLeaderboard,
   buildLeaderboard,
   dailyBenchmarks,
+  ghostSAtTime,
+  ghostSampleAt,
+  ghostTimeAtS,
+  loadChestState,
+  loadGhost,
   loadRuns,
   loadSettings,
   recordRun,
+  saveChestState,
+  saveGhost,
   saveSettings,
+  type ChestState,
+  type GhostRecord,
   type LeaderboardRow,
   type QualitySetting,
   type RunRecord,
@@ -32,16 +43,17 @@ import {
   type TrackData,
   type TrackMode,
 } from "./track";
-import { UIManager, type BoardData, type ModalName, type ResultView, type UIHandlers } from "./ui";
+import { UIManager, type BoardData, type DraftCardView, type ModalName, type ResultView, type SoCloseView, type UIHandlers } from "./ui";
 import { CameraRig } from "./render/camera";
 import { FX, FX_COLORS } from "./render/fx";
 import { pathPos } from "./render/frame";
+import { GhostRig } from "./render/ghost";
 import { PlayerRig } from "./render/player";
 import { PostFX } from "./render/postfx";
 import { PropManager } from "./render/props";
 import { World } from "./render/world";
 
-type Phase = "loading" | "title" | "countdown" | "running" | "paused" | "finish" | "result";
+type Phase = "loading" | "title" | "countdown" | "running" | "paused" | "draft" | "finish" | "result";
 type RunMode = "daily" | "free" | "challenge";
 
 const FIXED_DT = 1 / 120;
@@ -79,6 +91,7 @@ export class Game {
   private props!: PropManager;
   private player!: PlayerRig;
   private fx!: FX;
+  private ghostRig!: GhostRig;
   private playerLight!: THREE.PointLight;
 
   private settings: Settings;
@@ -101,6 +114,21 @@ export class Game {
   private runMode: RunMode = "daily";
   private lastHudModeLabel = "";
   private debugAutopilot: Autopilot | null = null;
+  private debugAutoPickDraft = true;
+  private debugFrozen = false;
+
+  // Protocol 21 state
+  private draftOffers: PerkId[] = [];
+  private draftIndex = 0;
+  private pendingDraft: number | null = null;
+  private ghost: GhostRecord | null = null;
+  private ghostIsPacer = true;
+  private ghostSamples: number[] = [];
+  private ghostNextSample = 0.05;
+  private ghostRecording = true;
+  private chestState: ChestState = { pity: 0, jackpots: 0, opened: 0 };
+  private shortcutHintShown = false;
+  private shortcutHint2Shown = false;
 
   private lastFrameMs = 0;
   private visualTime = 0;
@@ -193,6 +221,18 @@ export class Game {
         this.input.queueDash();
         this.haptic(10);
       },
+      onHudAction: (action) => {
+        void this.audio.unlock();
+        if (this.phase !== "running") return;
+        if (action === "bank") this.input.queueBank();
+        else if (action === "pulse") this.input.queuePulse();
+        else this.input.queueShield();
+        this.haptic(action === "bank" ? 10 : 12);
+      },
+      onDraftPick: (id) => {
+        void this.audio.unlock();
+        this.chooseDraft(id);
+      },
       onUiSound: (kind) => {
         if (this.muted) return;
         if (this.audio.isUnlocked) {
@@ -233,6 +273,8 @@ export class Game {
     const initial = generateShowcaseTrack();
     this.cameraRig = new CameraRig(initial, 16 / 9);
     this.scene.add(this.cameraRig.camera);
+    this.ghostRig = new GhostRig();
+    this.scene.add(this.ghostRig.group);
     this.ui.setLoader(46, "FORGING THE CHAIN");
     this.buildWorldForTrack(initial);
     this.track = initial;
@@ -384,6 +426,37 @@ export class Game {
     this.audio.setMusicMode(mode);
   }
 
+  private activeSynergyNames(): string[] {
+    const sim = this.sim;
+    const out: string[] = [];
+    if (sim.apexLoop) out.push("Apex Loop");
+    if (sim.afterburner) out.push("Afterburner");
+    if (sim.maxExtract) out.push("Max Extract");
+    if (sim.goldenPull) out.push("Golden Pull");
+    if (sim.hashStorm) out.push("Hash Storm");
+    if (sim.escrow) out.push("Escrow");
+    if (sim.feedbackLoop) out.push("Feedback Loop");
+    return out;
+  }
+
+  /** Reset per-run ghost, draft, hint and chest-recording state. */
+  private prepareRunTelemetry(): void {
+    const sim = this.sim;
+    this.ghost = loadGhost(this.track.seedString);
+    this.ghostIsPacer = !this.ghost;
+    this.ghostSamples = [0, sim.s, sim.x, sim.y];
+    this.ghostNextSample = 0.05;
+    this.ghostRecording = true;
+    this.pendingDraft = null;
+    this.draftOffers = [];
+    this.draftIndex = 0;
+    this.shortcutHintShown = false;
+    this.shortcutHint2Shown = false;
+    this.audio.setRest(false);
+    this.audio.setOverdrive(false);
+    if (this.ghostRig) this.ghostRig.group.visible = false;
+  }
+
   /* ============================================================= world ===== */
 
   private teardownSceneObjects(): void {
@@ -462,6 +535,9 @@ export class Game {
     this.input.clear();
     this.setMusicTone("title");
     this.audio.setIntensity(0);
+    this.audio.setRest(false);
+    this.audio.setOverdrive(false);
+    if (this.ghostRig) this.ghostRig.group.visible = false;
     this.refreshTitleInfo();
     this.accumulator = 0;
     this.flash = this.hit = this.cool = 0;
@@ -529,10 +605,12 @@ export class Game {
     this.runMode = seed && mode === "challenge" ? "challenge" : mode;
     this.isAttract = false;
     this.buildWorldForTrack(track);
-    this.sim = new RunSim(track);
+    this.chestState = loadChestState();
+    this.sim = new RunSim(track, { chestPity: this.chestState.pity });
     this.beginCountdown();
   }
 
+  /** Instant Retry: one button / R key restarts the same block live in well under a second. */
   private retryRun(): void {
     if (this.isAttract || !this.track) {
       this.startRun("daily");
@@ -541,18 +619,61 @@ export class Game {
     // Leaving the pause dialog must not auto-resume before we restart.
     if (this.phase === "paused") this.phase = "countdown";
     this.ui.closeAllModals();
+    this.ui.clearCountdown();
+    this.ui.hideDraft();
     this.audio.setMusicMode("run");
-    this.sim.reset();
-    this.beginCountdown();
+    this.chestState = loadChestState();
+    this.sim = new RunSim(this.track, { chestPity: this.chestState.pity });
+    this.startInstantRun();
+  }
+
+  /** Reset all run-scoped presentation state and go live with no countdown. */
+  private startInstantRun(): void {
+    this.ui.closeAllModals();
+    this.ui.clearCountdown();
+    this.ui.hideDraft();
+    this.debugAutopilot = null;
+    this.isAttract = false;
+    this.phase = "running";
+    this.overlayPhase = "running";
+    this.input.clear();
+    this.input.setEnabled(true);
+    this.accumulator = 0;
+    this.finishElapsed = 0;
+    this.countdownElapsed = 0;
+    this.countdownStage = 0;
+    this.flash = 0.22;
+    this.hit = 0;
+    this.cool = 0;
+    this.currentSector = 0;
+    this.resultView = null;
+    this.titleResetTimer = 0;
+    if (this.goTimeout) window.clearTimeout(this.goTimeout);
+    this.prepareRunTelemetry();
+    this.player.reset(this.sim);
+    this.cameraRig.beginChase(this.sim, true);
+    this.cameraRig.camera.updateMatrixWorld(true);
+    this.lastHudModeLabel = this.hudModeLabel();
+    this.ui.resetHud(this.track, this.lastHudModeLabel);
+    this.ui.setScreen("running");
+    this.ui.clearCountdown();
+    this.audio.setMusicMode("run");
+    this.audio.setIntensity(0);
+    this.lastJumpHeld = false;
+    this.lastFrameMs = performance.now();
+    this.ui.addToast("INSTANT RETRY // CHAIN LIVE", "good", true);
+    this.haptic(10);
   }
 
   private beginCountdown(): void {
     this.ui.closeAllModals();
     this.ui.clearCountdown();
+    this.ui.hideDraft();
     this.ui.setScreen("countdown");
     this.phase = "countdown";
     this.overlayPhase = "countdown";
     this.sim.reset();
+    this.prepareRunTelemetry();
     this.debugAutopilot = null;
     this.input.setEnabled(false);
     this.input.clear();
@@ -602,16 +723,16 @@ export class Game {
     void this.playSfx(() => this.audio.countdownTick(true));
     const hint =
       this.ui.hasTouch
-        ? "<kbd>JUMP</kbd> ×2 DOUBLE-JUMP &nbsp;·&nbsp; <kbd>DASH</kbd> SHATTERS FIREWALLS &nbsp;·&nbsp; COLLECT ALL 3 NONCES"
-        : "<kbd>A</kbd><kbd>D</kbd> MOVE &nbsp;·&nbsp; <kbd>SPACE</kbd> JUMP ×2 &nbsp;·&nbsp; <kbd>SHIFT</kbd> DASH THROUGH FIREWALLS &nbsp;·&nbsp; <kbd>ESC</kbd> PAUSE";
+        ? "<kbd>JUMP</kbd> ×2 DOUBLE-JUMP &nbsp;·&nbsp; <kbd>DASH</kbd> BREAKS SPITTERS &amp; FIREWALLS &nbsp;·&nbsp; <kbd>BANK</kbd> SECURES YOUR POT"
+        : "<kbd>A</kbd><kbd>D</kbd> MOVE &nbsp;·&nbsp; <kbd>SPACE</kbd> JUMP ×2 &nbsp;·&nbsp; <kbd>SHIFT</kbd> DASH &nbsp;·&nbsp; <kbd>B</kbd> BANK POT &nbsp;·&nbsp; <kbd>E</kbd> PULSE &nbsp;·&nbsp; <kbd>Q</kbd> SHIELD";
     if (this.ui.hasTouch) {
-      // Compact onboarding for phones: the hint rail is hidden in favour of a single toast.
-      this.ui.addToast("JUMP ×2 · DASH BREAKS WALLS · 3 NONCES", "good", true);
+      // Compact onboarding for phones: the hint rail is hidden in favour of single toasts.
+      this.ui.addToast("BANK SECURES YOUR POT", "good", true);
       window.setTimeout(() => {
-        if (this.phase === "running") this.ui.addToast("GOLD BEACON = NONCE · CYAN CHEVRON = BOOST", "warn");
-      }, 3000);
+        if (this.phase === "running") this.ui.addToast("JUMP ×2 · DASH BREAKS SPITTERS", "warn");
+      }, 3200);
     } else {
-      this.ui.showHint(hint, 4600);
+      this.ui.showHint(hint, 5200);
     }
     this.audio.setMusicMode("run");
     this.haptic(12);
@@ -666,6 +787,7 @@ export class Game {
       this.pauseGame();
       return;
     }
+    if (this.phase === "draft") return;
     if (this.phase === "result") {
       this.enterTitle();
     }
@@ -696,6 +818,22 @@ export class Game {
     if (tag === "INPUT" || tag === "TEXTAREA") return;
     if (this.ui.modal) return;
     if (e.repeat) return;
+    if (this.phase === "draft") {
+      if (e.code === "Digit1" || e.code === "Numpad1") {
+        e.preventDefault();
+        this.chooseDraftByIndex(0);
+      } else if (e.code === "Digit2" || e.code === "Numpad2") {
+        e.preventDefault();
+        this.chooseDraftByIndex(1);
+      } else if (e.code === "Digit3" || e.code === "Numpad3") {
+        e.preventDefault();
+        this.chooseDraftByIndex(2);
+      } else if (e.code === "Enter" || e.code === "NumpadEnter") {
+        e.preventDefault();
+        this.chooseDraftByIndex(0);
+      }
+      return;
+    }
     if (this.phase === "title" && (e.code === "Enter" || e.code === "NumpadEnter")) {
       e.preventDefault();
       void this.audio.unlock();
@@ -910,13 +1048,15 @@ export class Game {
     this.ui.hideHint();
     this.ui.setScreen("finish");
     this.cameraRig.beginFinish(this.sim);
+    this.audio.setRest(false);
+    this.audio.setOverdrive(false);
     this.setMusicTone("finish");
+    this.ui.hideDraft();
 
     const track = this.track;
     const sim = this.sim;
     const time = sim.finishTime;
     const grade = gradeFor(time, track.parTime, sim.nonces, track.nonces.length);
-    const prevBest = bestForSeed(this.runs, track.seedString);
     const rec = recordRun(this.runs, {
       time,
       nonces: sim.nonces,
@@ -930,6 +1070,13 @@ export class Game {
       dateKey: track.dateKey,
       grade: grade.key,
     });
+    const prevBestTime = rec.previousBest;
+    // Race Your Ghost: a new personal best becomes the ghost for future runs (20 Hz samples + finish line).
+    if (rec.isPB && this.ghostRecording && this.ghostSamples.length >= 40) {
+      const samples = this.ghostSamples.slice();
+      samples.push(time, track.finishS, sim.x, 0);
+      saveGhost(track.seedString, time, samples);
+    }
     const board = buildLeaderboard(track, this.runs, 500);
     const idx = board.findIndex((r) => r.id === rec.record.id);
     const rank = idx >= 0 ? idx + 1 : board.length + 1;
@@ -944,6 +1091,36 @@ export class Game {
         target: track.targetSplits[i] ?? 0,
       });
     }
+    // So Close: place the run against the target, your previous PB and the goal on one bar.
+    const target = track.parTime;
+    const best = prevBestTime;
+    const offTarget = time - target;
+    const values = [time, target, ...(best !== null ? [best] : [])];
+    const lo = Math.min(...values) - 1.6;
+    const hi = Math.max(...values) + 1.6;
+    let kicker: string;
+    let gap: string;
+    if (time <= target) {
+      kicker = rec.isPB ? (best === null ? "TARGET CLEARED · FIRST SEAL" : "TARGET CLEARED · NEW PB") : "TARGET CLEARED";
+      gap = `${formatDelta(offTarget, 3)}s under target`;
+      if (!rec.isPB && best !== null) gap += ` · ${formatDelta(time - best, 3)}s vs PB`;
+    } else if (rec.isPB) {
+      kicker = best === null ? "FIRST SEAL · SO CLOSE" : "NEW PB · SO CLOSE";
+      gap = `+${offTarget.toFixed(3)}s off target`;
+    } else {
+      kicker = "SO CLOSE";
+      gap = `+${offTarget.toFixed(3)}s off target`;
+      if (best !== null) gap += ` · +${(time - best).toFixed(3)}s off PB`;
+    }
+    const soClose: SoCloseView = {
+      kicker,
+      gap,
+      min: lo,
+      max: hi,
+      target,
+      best,
+      you: time,
+    };
     const view: ResultView = {
       gradeKey: grade.key,
       gradeLabel: grade.label,
@@ -957,15 +1134,16 @@ export class Game {
       totalNonces: track.nonces.length,
       sats: sim.sats,
       score: sim.score,
+      banked: sim.banked,
       maxCombo: sim.maxCombo,
       reorgs: sim.reorgs,
       boardLabel: track.mode === "daily" ? `DAILY · ${track.dateLabel}` : `SEED ${track.label}`,
       board: buildLeaderboard(track, this.runs, 5),
       splits,
+      soClose,
     };
     this.resultView = view;
     void total;
-    void prevBest;
 
     this.flash = 0.9;
     this.cool = 0.4;
@@ -984,6 +1162,145 @@ export class Game {
     this.phase = "result";
     this.input.setEnabled(false);
     this.lastFrameMs = performance.now();
+  }
+
+  /* ================================================================ draft == */
+
+  /** Pick One of Three: pause the sim at a sector seal and present three Protocol cards. */
+  private openDraft(index: number): void {
+    this.phase = "draft";
+    this.draftIndex = index;
+    this.input.setEnabled(false);
+    this.input.clear();
+    this.ui.hideHint();
+    const offers = getDraftOffers(this.track.seedU32, index, this.sim.perks);
+    this.draftOffers = offers;
+    if (!offers.length) {
+      this.chooseDraftByIndex(0);
+      return;
+    }
+    if (this.debugAutopilot && this.debugAutoPickDraft) {
+      this.chooseDraft(autoPickOffer(offers));
+      return;
+    }
+    const cards: DraftCardView[] = offers.map((id, i) => {
+      const def = PERKS[id];
+      return {
+        id,
+        index: i + 1,
+        name: def.name,
+        glyph: def.glyph,
+        primary: def.primary,
+        tags: def.tags,
+        description: def.description,
+        synergy: synergyLabelForOffer(id, this.sim.perks),
+      };
+    });
+    this.audio.draftOpen();
+    this.ui.renderDraft({
+      eyebrow: index === 0 ? "SECTOR 01 SEALED // PROTOCOL DRAFT" : "SECTOR 02 SEALED // PROTOCOL DRAFT",
+      sub: "RUN CLOCK PAUSED · KEEP ONE · THE OTHER TWO ARE GONE",
+      cards,
+    });
+    this.haptic(14);
+  }
+
+  private chooseDraftByIndex(i: number): void {
+    if (this.phase !== "draft") return;
+    const id = this.draftOffers[i];
+    if (id) this.chooseDraft(id);
+  }
+
+  private chooseDraft(id: PerkId): void {
+    if (this.phase !== "draft") return;
+    if (!this.draftOffers.includes(id)) return;
+    const sim = this.sim;
+    const draftIdx = this.draftIndex;
+    const synBefore = this.activeSynergyNames();
+    sim.applyPerk(id);
+    const newlyActive = this.activeSynergyNames().filter((n) => !synBefore.includes(n));
+    this.draftOffers = [];
+    this.pendingDraft = null;
+    this.ui.hideDraft();
+    this.phase = "running";
+    this.overlayPhase = "running";
+    this.ui.setScreen("running");
+    this.input.setEnabled(true);
+    this.input.clear();
+    this.accumulator = 0;
+    this.lastFrameMs = performance.now();
+    this.audio.draftPick();
+    this.haptic(16);
+    this.flash = Math.max(this.flash, 0.24);
+    const def = PERKS[id];
+    this.ui.addToast(`PROTOCOL EQUIPPED // ${def.name}`, "gold", true);
+    for (const name of newlyActive) {
+      this.ui.addToast(`SYNERGY ONLINE // ${name}`, "gold", true);
+      void this.playSfx(() => this.audio.perfect());
+    }
+    if (draftIdx === 1 && sim.pulseUnlocked) {
+      window.setTimeout(() => {
+        if (this.phase === "running") {
+          this.ui.addToast("ION LATCH ONLINE // E · PULSE LATCHES ALL 3 VAULTS", "gold", true);
+        }
+      }, 1700);
+    }
+  }
+
+  /* =============================================================== ghost === */
+
+  private ghostHud(): { text: string; state: "ahead" | "behind" | "even"; progress: number; visible: boolean } {
+    const sim = this.sim;
+    const track = this.track;
+    const label = this.ghostIsPacer ? "PACER" : "PB";
+    const ghost = this.ghost && this.ghost.samples.length >= 8 ? this.ghost : null;
+    let targetTime: number;
+    if (ghost) {
+      const tt = ghostTimeAtS(ghost, sim.s);
+      targetTime = tt === null ? ghost.time : tt;
+    } else {
+      targetTime = (sim.s / track.finishS) * track.parTime;
+    }
+    const gap = sim.time - targetTime;
+    let state: "ahead" | "behind" | "even";
+    let text: string;
+    if (gap < -0.03) {
+      state = "ahead";
+      text = `${label} · AHEAD ${Math.abs(gap).toFixed(2)}s`;
+    } else if (gap > 0.03) {
+      state = "behind";
+      text = `${label} · BEHIND ${gap.toFixed(2)}s`;
+    } else {
+      state = "even";
+      text = `${label} · EVEN`;
+    }
+    const gs = ghost ? ghostSAtTime(ghost, sim.time) : (sim.time / track.parTime) * track.finishS;
+    const progress = clamp(gs / track.finishS, 0, 1);
+    return { text, state, progress, visible: sim.time > 0.35 && !sim.finished };
+  }
+
+  private updateGhostRig(active: boolean): void {
+    if (!this.ghostRig) return;
+    const sim = this.sim;
+    if (!active || this.isAttract || sim.finished || sim.time <= 0.45) {
+      this.ghostRig.update(this.visualTime, this.track, false, 0, 0, 0, this.ghostIsPacer);
+      return;
+    }
+    const track = this.track;
+    const ghost = this.ghost && this.ghost.samples.length >= 8 ? this.ghost : null;
+    let gs: number;
+    let gx = 0;
+    let gy = 0;
+    if (ghost) {
+      const smp = ghostSampleAt(ghost, sim.time);
+      gs = smp?.s ?? track.finishS;
+      gx = smp?.x ?? 0;
+      gy = smp?.y ?? 0;
+    } else {
+      gs = clamp(sim.time / track.parTime, 0, 1.02) * track.finishS;
+    }
+    const done = gs >= track.finishS - 0.02;
+    this.ghostRig.update(this.visualTime, track, !done, gs, gx, Math.max(0, gy), this.ghostIsPacer);
   }
 
   /* ============================================================== events === */
@@ -1045,7 +1362,18 @@ export class Game {
             this.hit = 1;
             this.flash = Math.max(this.flash, 0.1);
             this.haptic([24, 24, 16]);
-            const msg = ev.kind === "wall" ? "FIREWALL HIT // −TIME" : ev.kind === "barrier" ? "BARRIER HIT // −TIME" : "SWEEPER HIT // −TIME";
+            const msg =
+              ev.kind === "wall"
+                ? "FIREWALL HIT // STUMBLED"
+                : ev.kind === "barrier"
+                  ? "BARRIER HIT // STUMBLED"
+                  : ev.kind === "sweeper"
+                    ? "SWEEPER HIT // STUMBLED"
+                    : ev.kind === "bulwark"
+                      ? "BULWARK BOUNCED YOU // USE PULSE"
+                      : ev.kind === "spitter"
+                        ? "SPITTER STRUCK // DASH IT"
+                        : "ZIPPER RAMMED YOU // JUMP STOMP IT";
             this.ui.addToast(msg, "danger");
           }
           break;
@@ -1102,6 +1430,10 @@ export class Game {
             const sec = SECTORS[ev.sectorIndex] ?? SECTORS[2];
             this.ui.addToast(`SECTOR ${sec.id} ${sec.name}  ${formatTime(ev.time, true)}  ${formatDelta(ev.delta, 2)}`, ev.delta <= 0 ? "good" : "warn", true);
             this.audio.setIntensity(ev.sectorIndex);
+            // Pick One of Three: draft after sector 1 (split index 1) and sector 2 (split index 2).
+            if (ev.sectorIndex === 1 || ev.sectorIndex === 2) {
+              this.pendingDraft = ev.sectorIndex - 1;
+            }
           }
           break;
         }
@@ -1125,6 +1457,271 @@ export class Game {
             const p = pathPos(path, ev.s, ev.x, 1.0);
             this.fx.burst(p, { count: 24, colors: [FX_COLORS.cyan, FX_COLORS.orange, FX_COLORS.white], speed: 8, spread: 0.5, size: 0.26, life: 0.6, gravity: 0, drag: 2 });
           }
+          break;
+        }
+        case "potLost": {
+          if (live) {
+            this.audio.potLost();
+            this.ui.addToast(`UNCONFIRMED LOST −${formatInt(ev.amount)}`, "danger", ev.amount >= 300);
+            this.flash = Math.max(this.flash, 0.16);
+          }
+          break;
+        }
+        case "bank": {
+          if (live) {
+            this.audio.bank();
+            this.flash = Math.max(this.flash, 0.24);
+            this.haptic(10);
+            const insured = ev.bonus > 0 ? ` (+${formatInt(ev.bonus)} INSURED)` : "";
+            const ionNote = ev.ionGain > 0 ? ` · +${ev.ionGain} ION` : "";
+            this.ui.addToast(`BANKED +${formatInt(ev.amount)}${insured}${ionNote}`, "gold", true);
+          }
+          const bp = pathPos(path, sim.s, sim.x, 1.4);
+          this.fx.burst(bp, { count: 22, colors: [FX_COLORS.amber, FX_COLORS.white, FX_COLORS.orange], speed: 6.5, spread: 0.5, size: 0.24, life: 0.6, gravity: -2, drag: 1.6 });
+          break;
+        }
+        case "perfect": {
+          if (live) {
+            this.audio.perfect();
+            this.cameraRig.addShake(0.18);
+            this.flash = Math.max(this.flash, 0.42);
+            this.haptic([10, 16, 10]);
+            this.ui.addToast(ev.kind === "vault" ? `PERFECT VAULT ×3 +${formatInt(ev.bonus)}` : `PERFECT DASH ×3 +${formatInt(ev.bonus)}`, "gold", true);
+          }
+          const pp = pathPos(path, ev.s, ev.x, ev.kind === "vault" ? 1.7 : 1.2);
+          this.fx.burst(pp, { count: 26, colors: [FX_COLORS.white, FX_COLORS.amber, FX_COLORS.gold], speed: 9, spread: 0.5, size: 0.26, life: 0.55, gravity: -1, drag: 1.8 });
+          break;
+        }
+        case "fee": {
+          if (live) {
+            this.audio.sat(ev.combo + 4);
+            if (ev.id >= 0) this.ui.addToast(`HIGH-FEE PACKET +${formatInt(ev.gain)}`, "gold");
+          }
+          if (ev.id >= 0) {
+            const fp = pathPos(path, ev.s, ev.x, ev.y);
+            this.fx.burst(fp, { count: 16, colors: [FX_COLORS.gold, FX_COLORS.white], speed: 5.6, spread: 0.35, size: 0.24, life: 0.45, gravity: -2, drag: 1.8 });
+          }
+          break;
+        }
+        case "chain": {
+          if (live) this.audio.chainZap();
+          for (const id of ev.ids) {
+            const sat = track.sats.find((s) => s.id === id);
+            if (!sat) continue;
+            const sp = pathPos(path, sat.s, sat.x, sat.y);
+            this.fx.burst(sp, { count: 8, colors: [FX_COLORS.cyan, FX_COLORS.white], speed: 6, spread: 0.4, size: 0.18, life: 0.3, gravity: 0, drag: 2 });
+          }
+          break;
+        }
+        case "chest": {
+          if (live) {
+            this.audio.chestTick();
+            this.ui.showChestReveal(ev.jackpot, ev.gain, ev.ion);
+            this.flash = Math.max(this.flash, ev.jackpot ? 0.68 : 0.28);
+            this.cameraRig.addShake(ev.jackpot ? 0.32 : 0.12);
+            this.haptic(ev.jackpot ? [24, 30, 22, 30, 40] : 12);
+            this.chestState.jackpots += ev.jackpot ? 1 : 0;
+            this.chestState.opened += 1;
+            this.chestState.pity = sim.chestPity;
+            saveChestState(this.chestState);
+            const jackpot = ev.jackpot;
+            window.setTimeout(() => {
+              if (!this.muted && this.phase === "running") this.audio.chestReveal(jackpot);
+            }, 520);
+          }
+          const cp = pathPos(path, ev.s, ev.x, ev.y + 0.5);
+          if (ev.jackpot) this.fx.pickupBurst(cp, "nonce");
+          else this.fx.pickupBurst(cp, "sat");
+          break;
+        }
+        case "vault": {
+          if (live) {
+            this.audio.vaultLatch();
+            this.flash = Math.max(this.flash, 0.36);
+            this.cameraRig.addShake(0.14);
+            this.haptic(14);
+            this.ui.addToast(`ION VAULT LATCHED +${formatInt(ev.bonus)}`, "gold", true);
+          }
+          const vp = pathPos(path, ev.s, ev.x, ev.y);
+          this.fx.pickupBurst(vp, "nonce");
+          break;
+        }
+        case "pulse": {
+          if (live) {
+            this.audio.pulse();
+            this.cameraRig.addShake(0.22);
+            this.flash = Math.max(this.flash, 0.3);
+            this.haptic(14);
+            const n = ev.hits + ev.vaults;
+            if (n === 0) this.ui.addToast("ION PULSE // NO TARGETS IN RANGE", "warn");
+            else this.ui.addToast(`ION PULSE // ${n} TARGET${n === 1 ? "" : "S"} LOCKED`, "good");
+          }
+          const wave = pathPos(path, ev.s, ev.x, 1.1);
+          this.fx.burst(wave, { count: 26, colors: [FX_COLORS.cyan, FX_COLORS.white], speed: 9, spread: 0.85, size: 0.24, life: 0.48, gravity: 0, drag: 2.1 });
+          break;
+        }
+        case "pulseDenied": {
+          if (live) {
+            this.audio.pulseDenied();
+            this.ui.addToast(ev.reason === "locked" ? "ION LATCH LOCKED // ONLINE AT GENESIS GATE" : "PULSE NEEDS 50 ION", "warn");
+          }
+          break;
+        }
+        case "shield": {
+          if (live) {
+            this.audio.shieldUp();
+            this.flash = Math.max(this.flash, 0.26);
+            this.haptic(12);
+            this.ui.addToast("COLD SHIELD ONLINE // ABSORBS ONE HIT", "good");
+          }
+          const sp = pathPos(path, ev.s, sim.x, 1.3);
+          this.fx.burst(sp, { count: 24, colors: [FX_COLORS.cyan, FX_COLORS.white], speed: 5, spread: 0.7, size: 0.2, life: 0.55, gravity: 0, drag: 2.2 });
+          break;
+        }
+        case "shieldDenied": {
+          if (live) {
+            this.audio.pulseDenied();
+            this.ui.addToast(ev.reason === "active" ? "SHIELD ALREADY ACTIVE" : "SHIELD NEEDS 50 ION", "warn");
+          }
+          break;
+        }
+        case "shieldBreak": {
+          if (live) {
+            this.audio.shieldBreak();
+            this.cameraRig.addShake(0.4);
+            this.hit = Math.max(this.hit, 0.6);
+            this.flash = Math.max(this.flash, 0.2);
+            this.haptic([20, 18, 20]);
+            this.ui.addToast(
+              ev.savedPot > 0
+                ? `SHIELD ABSORBED ${ev.gap ? "THE FALL" : "THE HIT"} // ${formatInt(ev.savedPot)} POT SAVED`
+                : `SHIELD BROKEN // ${ev.gap ? "FALL ABSORBED" : "HIT ABSORBED"}`,
+              "good",
+              ev.savedPot > 0,
+            );
+          }
+          const bp = pathPos(path, ev.s, ev.x, 1.2);
+          this.fx.hitBurst(bp);
+          break;
+        }
+        case "tool": {
+          if (live) {
+            this.audio.toolOnline();
+            this.flash = Math.max(this.flash, 0.48);
+            this.cameraRig.addShake(0.14);
+            this.haptic([16, 18, 26]);
+            this.ui.addToast("ION LATCH ONLINE // PULSE UNLOCKED", "gold", true);
+          }
+          break;
+        }
+        case "shortcut": {
+          if (live) {
+            this.audio.shortcut();
+            this.flash = Math.max(this.flash, 0.6);
+            this.cameraRig.addShake(0.26);
+            this.haptic([20, 30]);
+            this.ui.addToast(`SIDECHAIN WARP // +${ev.warp} m`, "gold", true);
+          }
+          const entry = pathPos(path, ev.entryS, ev.x, 1.6);
+          const exit = pathPos(path, ev.exitS, 0, 1.2);
+          this.fx.burst(entry, { count: 30, colors: [FX_COLORS.amber, FX_COLORS.cyan, FX_COLORS.white], speed: 10, spread: 0.8, size: 0.26, life: 0.6, gravity: 0, drag: 2 });
+          this.fx.pickupBurst(exit, "nonce");
+          if (live) {
+            this.cameraRig.snapChase(sim);
+            this.player.reset(sim);
+          }
+          break;
+        }
+        case "overdriveStart": {
+          if (live) {
+            this.audio.overdriveStart();
+            this.audio.setOverdrive(true);
+            this.flash = Math.max(this.flash, 0.65);
+            this.cameraRig.addShake(0.34);
+            this.haptic([18, 24, 34, 24, 40]);
+            this.ui.addToast("OVERDRIVE // UNSTOPPABLE · 2× POT · 10s", "gold", true);
+            this.ui.hideHint();
+          }
+          const op = pathPos(path, ev.s, ev.x, 1.6);
+          this.fx.finishBurst(op);
+          break;
+        }
+        case "overdriveWarning": {
+          if (live) {
+            this.audio.overdriveWarning();
+            if (ev.secondsLeft >= 3) this.ui.addToast("OVERDRIVE ENDING IN 3s", "warn");
+          }
+          break;
+        }
+        case "overdriveEnd": {
+          if (live) {
+            this.audio.overdriveEnd();
+            this.audio.setOverdrive(false);
+            this.ui.addToast("OVERDRIVE COMPLETE", "default");
+          }
+          break;
+        }
+        case "telegraph": {
+          if (live) {
+            this.audio.telegraph();
+            this.haptic(6);
+            const laneName = ev.lane < 0 ? "LEFT" : ev.lane > 0 ? "RIGHT" : "CENTER";
+            this.ui.addToast(`SPITTER LOCKING ${laneName} LANE // MOVE OR DASH IN`, "warn");
+          }
+          break;
+        }
+        case "spitterStrike": {
+          if (live) {
+            this.audio.spitterStrike();
+            this.cameraRig.addShake(0.16);
+          }
+          const a = pathPos(path, ev.s, ev.x, 1.3);
+          const b = pathPos(path, Math.max(2, ev.s - 30), ev.x, 1.3);
+          this.fx.burst(a, { count: 16, colors: [FX_COLORS.cyan, FX_COLORS.white], speed: 8, spread: 0.3, size: 0.22, life: 0.34, gravity: 0, drag: 2 });
+          this.fx.burst(b, { count: 12, colors: [FX_COLORS.orange, FX_COLORS.amber], speed: 6, spread: 0.3, size: 0.2, life: 0.3, gravity: 0, drag: 2 });
+          break;
+        }
+        case "enemyKill": {
+          const label = ev.kind === "bulwark" ? "BULWARK BROKEN" : ev.kind === "spitter" ? "SPITTER SMASHED" : "ZIPPER STOMPED";
+          if (live) {
+            if (ev.by === "jump") this.audio.stomp();
+            else if (ev.by === "dash") this.audio.shatter("wall");
+            else if (ev.by === "overdrive" || ev.by === "shield") this.audio.shatter("barrier");
+            // "pulse" kills already get their boom from the following pulse event.
+            this.cameraRig.addShake(0.26);
+            this.flash = Math.max(this.flash, 0.34);
+            this.haptic(14);
+            this.ui.addToast(`${label} +${formatInt(ev.score)}${ev.perfect ? " ×3 PERFECT" : ""}`, ev.perfect ? "gold" : "good", ev.perfect);
+          }
+          const y = ev.kind === "zipper" ? 1.0 : 1.5;
+          const ep = pathPos(path, ev.s, ev.x, y);
+          const dir = pathPos(path, ev.s + 3, ev.x, y).sub(ep).normalize();
+          this.fx.shatter(ep, "wall", dir);
+          break;
+        }
+        case "zoneStep": {
+          if (live) {
+            this.audio.zoneStep();
+            this.cameraRig.addShake(0.12);
+            this.haptic([12, 14, 12]);
+            this.ui.addToast(`CLOSING ZONE ${ev.index}/5 // SAFE CORRIDOR ${(ev.halfWidth * 2).toFixed(1)}m`, "warn", true);
+          }
+          break;
+        }
+        case "zoneStatus": {
+          if (live) {
+            if (ev.outside) {
+              this.audio.zoneWarn();
+              this.haptic([16, 16, 16]);
+              this.ui.addToast("OUTSIDE SAFE ZONE // POT BLEEDING — BANK NOW", "danger", true);
+            } else {
+              this.ui.addToast("BACK INSIDE SAFE ZONE", "good");
+            }
+          }
+          break;
+        }
+        case "comboEnd": {
+          if (live && ev.combo >= 6) this.ui.addToast(`SYNC DROPPED ×${ev.combo}`, "warn");
           break;
         }
         case "finish": {
@@ -1165,6 +1762,7 @@ export class Game {
         this.updateRunning(dt);
         break;
       case "paused":
+      case "draft":
         this.postfx?.render(0);
         break;
       case "finish":
@@ -1237,9 +1835,12 @@ export class Game {
     this.cameraRig.updateTitle(dt, this.visualTime, this.sim);
     this.cameraRig.camera.updateMatrixWorld(true);
     this.fx.setSpeedIntensity(0);
-    this.world.update(this.visualTime, this.cameraRig.camera, 0, 0);
-    this.props.update(this.visualTime, this.sim, this.cameraRig.camera.position);
+    this.world.update(this.visualTime, this.cameraRig.camera, 0, 0, this.sim.s);
+    this.props.update(this.visualTime, this.sim, this.cameraRig.camera.position, this.cameraRig.camera);
+    this.updateGhostRig(false);
     this.player.update(dt, this.visualTime, this.sim, this.cameraRig.camera);
+    this.audio.setRest(this.sim.inRest);
+    this.audio.setOverdrive(this.sim.overdriveTimer > 0);
     const pSpeed = this.sim.finished ? 3 : this.sim.speed;
     this.fx.update(dt, this.visualTime, this.sim.s, pSpeed, this.cameraRig.camera.position);
     this.flash = Math.max(0, this.flash - dt * 2.8);
@@ -1268,8 +1869,9 @@ export class Game {
     this.cameraRig.updateCountdown(this.sim, dt);
     this.cameraRig.camera.updateMatrixWorld(true);
     this.fx.setSpeedIntensity(0);
-    this.world.update(this.visualTime, this.cameraRig.camera, 0, 0);
-    this.props.update(this.visualTime, this.sim, this.cameraRig.camera.position);
+    this.world.update(this.visualTime, this.cameraRig.camera, 0, 0, this.sim.s);
+    this.props.update(this.visualTime, this.sim, this.cameraRig.camera.position, this.cameraRig.camera);
+    this.updateGhostRig(false);
     this.player.update(dt, this.visualTime, this.sim, this.cameraRig.camera);
     this.fx.update(dt, this.visualTime, this.sim.s, this.sim.speed, this.cameraRig.camera.position);
     this.flash = Math.max(0, this.flash - dt * 2.8);
@@ -1293,9 +1895,10 @@ export class Game {
     this.visualTime += dt;
     this.input.pollGamepad();
     this.accumulator += dt;
+    if (this.debugFrozen) this.accumulator = 0;
     let steps = 0;
     let ran = false;
-    while (this.accumulator >= FIXED_DT && steps < 10) {
+    while (!this.debugFrozen && this.accumulator >= FIXED_DT && steps < 10) {
       let stepInput;
       if (this.debugAutopilot) {
         stepInput = this.debugAutopilot.decide(this.sim);
@@ -1310,39 +1913,87 @@ export class Game {
         stepInput = { ...NO_INPUT, jumpHeld: this.lastJumpHeld };
       }
       this.sim.step(FIXED_DT, stepInput);
+      // Race Your Ghost: 20 Hz sampling of (t, s, x, y) for the personal-best ghost.
+      if (this.sim.time >= this.ghostNextSample && this.ghostSamples.length < 4 * 20 * 240) {
+        this.ghostSamples.push(this.sim.time, this.sim.s, this.sim.x, this.sim.y);
+        this.ghostNextSample += 0.05;
+      }
       this.handleSimEvents(this.sim.events, true);
       this.accumulator -= FIXED_DT;
       steps += 1;
+      if (this.pendingDraft !== null && this.phase === "running") {
+        const idx = this.pendingDraft;
+        this.pendingDraft = null;
+        this.openDraft(idx);
+        break;
+      }
       if (this.phase !== "running") break;
       if (this.sim.finished) break;
     }
     if (steps === 10) this.accumulator = 0;
-    if (this.phase !== "running") {
+    if (this.phase === "finish") {
       // Finish event already switched phase; render the first finish frame.
-      if (this.phase === "finish") {
-        this.cameraRig.updateFinish(0, this.visualTime, this.sim);
-        this.renderWorldFrame(0, "finish");
-      }
+      this.cameraRig.updateFinish(0, this.visualTime, this.sim);
+      this.renderWorldFrame(0, "finish");
       return;
     }
-    const sec = sectorAt(this.sim.s);
+    if (this.phase !== "running") return;
+    const sim = this.sim;
+    const sec = sectorAt(sim.s);
     if (sec.index !== this.currentSector) {
       this.currentSector = sec.index;
       this.audio.setIntensity(sec.index);
     }
+    this.audio.setRest(sim.inRest);
+    this.audio.setOverdrive(sim.overdriveTimer > 0);
+    // Hidden shortcut clue: a small glint hint as the boost pad approaches.
+    const sc = this.track.shortcut;
+    if (sc && !sim.shortcutUsed) {
+      if (!this.shortcutHintShown && sim.s > sc.s - 85 && sim.s < sc.s - 40) {
+        this.shortcutHintShown = true;
+        this.ui.addToast("GLINT ABOVE THE BOOST PAD // DOUBLE-JUMP THE RING", "warn");
+      }
+      if (!this.shortcutHint2Shown && sim.s > sc.s - 40 && sim.s < sc.s + 2) {
+        this.shortcutHint2Shown = true;
+        this.ui.showHint(
+          this.ui.hasTouch
+            ? "<kbd>JUMP</kbd><kbd>JUMP</kbd> THROUGH THE GOLD-CYAN RING"
+            : "<kbd>SPACE</kbd><kbd>SPACE</kbd> THROUGH THE GOLD-CYAN RING // SIDECHAIN SHORTCUT",
+          2600,
+        );
+      }
+    }
     // HUD
-    const sim = this.sim;
+    const ghost = this.ghostHud();
+    const zoneIdx = sim.zoneStepIndex;
     this.ui.updateHud({
       time: sim.time,
       parTime: this.track.parTime,
       nonces: sim.nonces,
       totalNonces: this.track.nonces.length,
       sats: sim.sats,
+      banked: sim.banked,
+      pot: sim.unconfirmed,
       combo: sim.combo,
+      comboRatio: sim.comboRatio,
+      ion: sim.ion,
+      shield: sim.shieldCharges,
+      pulseUnlocked: sim.pulseUnlocked,
       progress: sim.progress,
       dashRatio: sim.dashReadyRatio,
       sectorNum: sec.id,
       sectorName: sec.name,
+      sectorPhase: sim.inRest ? "BREATHE" : "SURGE",
+      inRest: sim.inRest,
+      zoneText: zoneIdx === 0 ? "ZONE 0/5 · OPEN" : `ZONE ${zoneIdx}/5 · ${sim.outsideSafeZone ? "OUTSIDE" : "SAFE"}`,
+      zoneClosing: zoneIdx > 0,
+      zoneOutside: sim.outsideSafeZone,
+      ghostText: ghost.text,
+      ghostState: ghost.state,
+      ghostProgress: ghost.progress,
+      ghostVisible: ghost.visible,
+      overdrive: sim.overdriveTimer,
+      overdriveWarn: sim.overdriveWarningActive,
       speedText: hashrate(sim.speed),
     });
     // Camera + world
@@ -1365,12 +2016,13 @@ export class Game {
     if (mode === "running") {
       const speedLine = Math.min(1.1, speedNorm * 1.15 + dashFactor * 0.95 + boostFactor * 0.28);
       this.fx.setSpeedIntensity(speedLine);
-      this.world.update(this.visualTime, cam, Math.min(2, speedNorm * 1.4 + dashFactor * 0.9), Math.min(1, dashFactor + boostFactor * 0.4));
+      this.world.update(this.visualTime, cam, Math.min(2, speedNorm * 1.4 + dashFactor * 0.9), Math.min(1, dashFactor + boostFactor * 0.4), sim.s);
     } else {
       this.fx.setSpeedIntensity(0);
-      this.world.update(this.visualTime, cam, 0, 0);
+      this.world.update(this.visualTime, cam, 0, 0, sim.s);
     }
-    this.props.update(this.visualTime, sim, cam.position);
+    this.props.update(this.visualTime, sim, cam.position, cam);
+    this.updateGhostRig(mode === "running");
     this.player.update(dt, this.visualTime, sim, cam);
     const pSpeed = mode === "running" ? sim.speed : 4;
     this.fx.update(dt, this.visualTime, sim.s, pSpeed, cam.position);
@@ -1414,9 +2066,10 @@ export class Game {
     if (this.phase === "countdown") this.goLive();
     if (this.phase !== "running") return;
     const finished = simulateAutopilot(this.track, { flashy: false });
-    // Keep only the finished sim running the same track.
+    // Keep only the finished sim running the same track; no ghost is banked from a synthetic run.
+    this.ghostRecording = false;
     this.sim = finished;
-    this.cameraRig.snapChase(this.sim);
+    this.cameraRig.beginChase(this.sim, true);
     this.player.reset(this.sim);
     this.handleFinish();
   }
@@ -1442,6 +2095,28 @@ export class Game {
         muted: this.muted,
         settings: { ...this.settings },
         runs: this.runs.length,
+        draft: { index: this.draftIndex, offers: [...this.draftOffers] },
+        ghost: {
+          isPacer: this.ghostIsPacer,
+          savedSamples: (() => {
+            const g = this.ghost ?? (this.track ? loadGhost(this.track.seedString) : null);
+            return g ? Math.floor(g.samples.length / 4) : 0;
+          })(),
+          recordedSamples: Math.floor(this.ghostSamples.length / 4),
+        },
+        chests: { ...this.chestState },
+        perks: [...this.sim?.perks ?? []],
+        layout: {
+          chests: this.track?.chests.map((c) => ({ s: c.s, x: c.x, jackpot: c.jackpot })) ?? [],
+          vaults: this.track?.vaults.map((v) => ({ s: v.s, x: v.x, y: v.y })) ?? [],
+          bulwarks: this.track?.bulwarks.map((b) => ({ s: b.s, x: b.x, lane: b.lane })) ?? [],
+          spitters: this.track?.spitters.map((b) => ({ s: b.s, x: b.x, lane: b.lane })) ?? [],
+          zippers: this.track?.zippers.map((b) => ({ s: b.s, x: b.x, lane: b.lane })) ?? [],
+          shortcut: this.track?.shortcut ? { ...this.track.shortcut } : null,
+          overdrive: this.track?.overdrivePickup ? { ...this.track.overdrivePickup } : null,
+          rests: this.track?.rests.map((r) => ({ s0: r.s0, s1: r.s1 })) ?? [],
+          zoneSteps: this.track?.zoneSteps.map((z) => ({ s: z.s, halfWidth: z.halfWidth })) ?? [],
+        },
       }),
       startDaily: () => this.startRun("daily"),
       startFree: () => this.startRun("free"),
@@ -1456,8 +2131,16 @@ export class Game {
       },
       openModal: (name: ModalName) => this.ui.openModal(name),
       enterTitle: () => this.enterTitle(),
-      autoplay: (on: boolean) => {
+      autoplay: (on: boolean, autoPick = true) => {
+        this.debugAutoPickDraft = autoPick;
         this.debugAutopilot = on ? new Autopilot({ flashy: false }) : null;
+        if (on && autoPick && this.phase === "draft" && this.draftOffers.length) {
+          this.chooseDraft(this.draftOffers[0]);
+        }
+      },
+      pickDraft: (index: number) => this.chooseDraftByIndex(index),
+      giveIon: (amount: number) => {
+        if (this.sim) this.sim.ion = Math.max(0, Math.min(100, this.sim.ion + amount));
       },
       titleShot: (index: number) => this.cameraRig.jumpToTitleShot(index),
       setPausedForTest: (paused: boolean) => {
@@ -1480,6 +2163,7 @@ export class Game {
     window.removeEventListener("keydown", this.onGlobalKeyDown);
     this.input?.dispose();
     this.teardownSceneObjects();
+    this.ghostRig?.dispose();
     this.postfx?.dispose();
     this.audio.dispose();
     this.renderer?.dispose();

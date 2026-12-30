@@ -84,6 +84,8 @@ export class AudioEngine {
   private musicVol = 0.72;
   private sfxVol = 0.85;
   private intensity = 0; // 0..2 (sector)
+  private resting = false;
+  private overdrive = false;
   private analyserBuf: Float32Array<ArrayBuffer> | null = null;
 
   get isUnlocked(): boolean {
@@ -286,11 +288,9 @@ export class AudioEngine {
     this.mode = mode;
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const targets = LAYER_TARGETS[mode];
-    (Object.keys(targets) as LayerName[]).forEach((name) => {
-      this.layerGates[name].gain.setTargetAtTime(targets[name], now, 0.09);
-    });
-    this.musicTone.frequency.setTargetAtTime(mode === "paused" ? 650 : 18000, now, 0.12);
+    this.applyLayerTargets(0.09);
+    const cut = mode === "paused" ? 650 : this.overdrive ? 20000 : this.resting ? 3600 : 18000;
+    this.musicTone.frequency.setTargetAtTime(cut, now, 0.14);
     this.musicGain.gain.setTargetAtTime(this.musicVol * (mode === "paused" ? 0.5 : 1), now, 0.1);
     if (mode === "paused") {
       // Mute SFX tails less abruptly
@@ -298,6 +298,54 @@ export class AudioEngine {
     } else {
       this.sfxBus.gain.setTargetAtTime(this.sfxVol, now, 0.05);
     }
+  }
+
+  /** Tension & Release: calmer music through rest stretches (drums/lead duck, low-pass closes). */
+  setRest(rest: boolean): void {
+    if (this.resting === rest) return;
+    this.resting = rest;
+    if (!this.ctx) return;
+    this.applyLayerTargets(0.22);
+    if (this.mode === "run" || this.mode === "finish") {
+      const cut = this.overdrive ? 20000 : rest ? 3600 : 18000;
+      this.musicTone.frequency.setTargetAtTime(cut, this.ctx.currentTime, 0.25);
+    }
+  }
+
+  /** The Power Spike: brighter, fuller score while Overdrive is active. */
+  setOverdrive(on: boolean): void {
+    if (this.overdrive === on) return;
+    this.overdrive = on;
+    if (!this.ctx) return;
+    this.applyLayerTargets(0.1);
+    if (this.mode === "run" || this.mode === "finish") {
+      const cut = on ? 20000 : this.resting ? 3600 : 18000;
+      this.musicTone.frequency.setTargetAtTime(cut, this.ctx.currentTime, 0.16);
+    }
+  }
+
+  private applyLayerTargets(smooth: number): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const base = LAYER_TARGETS[this.mode];
+    const targets: Record<LayerName, number> = { ...base };
+    const active = this.mode === "run" || this.mode === "finish" || this.mode === "title";
+    if (active && this.resting && !this.overdrive) {
+      targets.drum *= 0.18;
+      targets.lead *= 0.28;
+      targets.arp *= 0.62;
+      targets.bass *= 0.8;
+      targets.pad *= 1.05;
+    }
+    if (active && this.overdrive) {
+      targets.lead = Math.min(1.5, Math.max(base.lead, 0.6) * 1.35);
+      targets.arp = Math.min(1.4, base.arp * 1.25);
+      targets.bass = Math.min(1.2, base.bass * 1.12);
+      targets.drum = Math.min(1.15, base.drum * 1.08);
+    }
+    (Object.keys(targets) as LayerName[]).forEach((name) => {
+      this.layerGates[name].gain.setTargetAtTime(targets[name], now, smooth);
+    });
   }
 
   setIntensity(sector: number): void {
@@ -756,6 +804,165 @@ export class AudioEngine {
   fall(): void {
     this.sfxTone(620, 110, "triangle", 0.38, 0.1);
     this.sfxNoise(0.35, 0.08, "lowpass", 2100, 0.8, 200);
+  }
+
+  /* ------------------------------------------------ Protocol 21 additions */
+
+  bank(): void {
+    // Satisfying "secure the bag" arpeggio.
+    const notes = [74, 78, 81, 86, 90];
+    notes.forEach((m, i) => this.sfxTone(midiToFreq(m), midiToFreq(m), "triangle", 0.26, 0.085, i * 0.045));
+    this.sfxNoise(0.18, 0.05, "highpass", 4200, 0.7, 6800);
+    this.sfxTone(130, 110, "sine", 0.2, 0.12);
+  }
+
+  potLost(): void {
+    this.sfxTone(560, 110, "sawtooth", 0.38, 0.11, 0, 1200);
+    this.sfxTone(320, 80, "square", 0.3, 0.06, 0.03, 900);
+    this.sfxNoise(0.25, 0.08, "bandpass", 1400, 0.8, 240);
+  }
+
+  perfect(): void {
+    // Bright three-note flash that cuts through the mix.
+    this.sfxTone(midiToFreq(81), midiToFreq(81), "triangle", 0.24, 0.11);
+    this.sfxTone(midiToFreq(86), midiToFreq(86), "triangle", 0.26, 0.1, 0.055);
+    this.sfxTone(midiToFreq(93), midiToFreq(93), "sine", 0.36, 0.09, 0.11);
+    this.sfxNoise(0.2, 0.07, "highpass", 6200, 0.8, 9000);
+    this.sfxTone(65, 48, "sine", 0.16, 0.18);
+  }
+
+  pulse(): void {
+    this.sfxTone(660, 110, "sawtooth", 0.34, 0.14, 0, 2400);
+    this.sfxTone(900, 180, "square", 0.2, 0.05, 0.02, 2600);
+    this.sfxNoise(0.4, 0.16, "bandpass", 2800, 0.9, 420);
+    this.sfxTone(82, 44, "sine", 0.34, 0.26);
+  }
+
+  pulseDenied(): void {
+    this.sfxTone(180, 150, "square", 0.09, 0.04, 0, 600);
+  }
+
+  shieldUp(): void {
+    this.sfxTone(260, 880, "sine", 0.3, 0.09);
+    this.sfxTone(520, 1760, "triangle", 0.28, 0.045, 0.03);
+    this.sfxNoise(0.24, 0.045, "highpass", 5200, 0.7, 7600);
+  }
+
+  shieldBreak(): void {
+    this.sfxNoise(0.3, 0.17, "highpass", 2400, 0.7, 6200);
+    this.sfxTone(900, 240, "triangle", 0.26, 0.12);
+    this.sfxTone(90, 46, "sine", 0.3, 0.26);
+    for (let i = 0; i < 3; i++) {
+      const f = 2100 + i * 640;
+      this.sfxTone(f, f * 0.7, "triangle", 0.12, 0.04, 0.02 + i * 0.025);
+    }
+  }
+
+  chestTick(): void {
+    this.sfxTone(520, 600, "triangle", 0.07, 0.075);
+    this.sfxTone(780, 880, "triangle", 0.08, 0.06, 0.11);
+  }
+
+  chestReveal(jackpot: boolean): void {
+    if (jackpot) {
+      const run = [74, 78, 81, 86, 90, 93, 98, 102];
+      run.forEach((m, i) => this.sfxTone(midiToFreq(m), midiToFreq(m), "triangle", 0.4, 0.12, i * 0.055));
+      run.forEach((m, i) => this.sfxTone(midiToFreq(m - 12), midiToFreq(m - 12), "sawtooth", 0.45, 0.05, i * 0.055, 2000));
+      this.sfxTone(70, 40, "sine", 0.5, 0.32);
+      this.sfxNoise(0.7, 0.09, "highpass", 5600, 0.7, 9200, 0.05);
+    } else {
+      this.sfxTone(81, 81, "triangle", 0.2, 0.075);
+      this.sfxTone(86, 86, "triangle", 0.24, 0.06, 0.08);
+      this.sfxTone(78, 78, "sine", 0.12, 0.06, 0.02);
+    }
+  }
+
+  telegraph(): void {
+    // Sonar-style warning: the visual lane strip is paired with this rising ping.
+    this.sfxTone(620, 900, "sine", 0.28, 0.055);
+    this.sfxTone(620, 900, "triangle", 0.2, 0.035, 0.12);
+  }
+
+  spitterStrike(): void {
+    this.sfxTone(1200, 260, "sawtooth", 0.22, 0.11, 0, 3200);
+    this.sfxNoise(0.28, 0.15, "bandpass", 3200, 0.9, 900);
+    this.sfxTone(120, 60, "square", 0.16, 0.08, 0, 800);
+  }
+
+  stomp(): void {
+    this.sfxTone(190, 64, "sine", 0.16, 0.22);
+    this.sfxNoise(0.14, 0.12, "bandpass", 900, 0.8, 300);
+    this.sfxTone(980, 1480, "triangle", 0.12, 0.07, 0.02);
+  }
+
+  toolOnline(): void {
+    const notes = [62, 69, 74, 81, 86];
+    notes.forEach((m, i) => this.sfxTone(midiToFreq(m), midiToFreq(m), "sawtooth", 0.3, 0.065, i * 0.06, 2200));
+    this.sfxNoise(0.4, 0.06, "bandpass", 2400, 1.0, 6400);
+    this.sfxTone(120, 360, "sine", 0.3, 0.12);
+  }
+
+  shortcut(): void {
+    this.sfxTone(220, 1500, "sawtooth", 0.36, 0.09, 0, 2600);
+    this.sfxTone(1200, 260, "triangle", 0.3, 0.06, 0.05);
+    this.sfxNoise(0.45, 0.16, "bandpass", 600, 1.0, 5200);
+    this.sfxTone(68, 42, "sine", 0.42, 0.26);
+  }
+
+  vaultLatch(): void {
+    this.sfxNoise(0.16, 0.1, "highpass", 3600, 0.8, 7000);
+    this.sfxTone(420, 1280, "sawtooth", 0.18, 0.075, 0, 2200);
+    this.sfxTone(88, 52, "sine", 0.2, 0.18);
+    this.sfxTone(midiToFreq(86), midiToFreq(86), "triangle", 0.26, 0.08, 0.14);
+  }
+
+  chainZap(): void {
+    this.sfxNoise(0.12, 0.06, "bandpass", 4200, 1.4, 1600);
+    this.sfxTone(1600, 900, "triangle", 0.08, 0.045);
+  }
+
+  overdriveStart(): void {
+    this.sfxTone(180, 1400, "sawtooth", 0.55, 0.12, 0, 2600);
+    this.sfxNoise(0.6, 0.16, "bandpass", 500, 1.0, 6000);
+    this.sfxTone(82, 40, "sine", 0.5, 0.3);
+    const chord = [62, 69, 74, 81, 86];
+    chord.forEach((m, i) => this.sfxTone(midiToFreq(m), midiToFreq(m), "sawtooth", 0.9, 0.05, 0.2 + i * 0.025, 3000));
+  }
+
+  overdriveWarning(): void {
+    this.sfxTone(1040, 1040, "square", 0.09, 0.07, 0, 2400);
+    this.sfxTone(780, 780, "square", 0.12, 0.055, 0.1, 2000);
+  }
+
+  overdriveEnd(): void {
+    this.sfxTone(720, 180, "triangle", 0.4, 0.1);
+    this.sfxNoise(0.3, 0.07, "lowpass", 1800, 0.7, 300);
+  }
+
+  zoneStep(): void {
+    this.sfxTone(740, 740, "square", 0.11, 0.065, 0, 2200);
+    this.sfxTone(740, 740, "square", 0.11, 0.065, 0.16, 2200);
+    this.sfxTone(420, 300, "sawtooth", 0.3, 0.05, 0.02, 900);
+  }
+
+  zoneWarn(): void {
+    this.sfxTone(230, 190, "sawtooth", 0.22, 0.07, 0, 900);
+    this.sfxTone(230, 190, "sawtooth", 0.22, 0.06, 0.26, 900);
+  }
+
+  draftOpen(): void {
+    this.sfxTone(196, 392, "sine", 0.5, 0.1);
+    this.sfxTone(midiToFreq(74), midiToFreq(74), "triangle", 0.5, 0.06, 0.04);
+    this.sfxTone(midiToFreq(81), midiToFreq(81), "triangle", 0.5, 0.055, 0.1);
+    this.sfxTone(midiToFreq(86), midiToFreq(86), "triangle", 0.6, 0.05, 0.16);
+    this.sfxNoise(0.5, 0.035, "highpass", 5200, 0.7, 8200, 0.05);
+  }
+
+  draftPick(): void {
+    this.sfxTone(620, 1240, "triangle", 0.16, 0.1);
+    this.sfxTone(midiToFreq(86), midiToFreq(86), "triangle", 0.3, 0.085, 0.08);
+    this.sfxNoise(0.22, 0.06, "highpass", 4600, 0.8, 7600);
+    this.sfxTone(110, 160, "sine", 0.2, 0.16);
   }
 
   dispose(): void {

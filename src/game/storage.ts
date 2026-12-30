@@ -56,7 +56,10 @@ export interface LeaderboardRow {
 
 const SETTINGS_KEY = "nonce-rush.settings.v1";
 const RUNS_KEY = "nonce-rush.runs.v1";
+const GHOSTS_KEY = "nonce-rush.ghosts.v1";
+const CHEST_KEY = "nonce-rush.chests.v1";
 const MAX_RUNS = 120;
+const MAX_GHOSTS = 24;
 
 function hasStorage(): boolean {
   return typeof window !== "undefined" && !!window.localStorage;
@@ -231,4 +234,134 @@ export function recordRun(runs: RunRecord[], input: Omit<RunRecord, "id" | "time
   if (runs.length > MAX_RUNS) runs.length = MAX_RUNS;
   saveRuns(runs);
   return { record, isPB, previousBest };
+}
+
+/* ------------------------------------------------------------ ghost runs -- */
+
+export interface GhostRecord {
+  /** Finish time of the recorded run. */
+  time: number;
+  savedAt: number;
+  /** Flat samples: [t, s, x, y, t, s, x, y, ...] recorded at 20 Hz. */
+  samples: number[];
+}
+
+export function loadGhosts(): Record<string, GhostRecord> {
+  if (!hasStorage()) return {};
+  try {
+    const raw = localStorage.getItem(GHOSTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, GhostRecord>;
+    if (!parsed || typeof parsed !== "object") return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
+export function loadGhost(seedString: string): GhostRecord | null {
+  const all = loadGhosts();
+  const g = all[seedString];
+  if (!g || !Array.isArray(g.samples) || g.samples.length < 8 || !Number.isFinite(g.time)) return null;
+  return g;
+}
+
+/** Save a new personal-best ghost; keeps at most 24 seeds (most recently saved win). */
+export function saveGhost(seedString: string, time: number, samples: number[]): void {
+  if (!hasStorage() || samples.length < 8) return;
+  try {
+    const all = loadGhosts();
+    all[seedString] = { time, savedAt: Date.now(), samples: samples.map((n) => Math.round(n * 1000) / 1000) };
+    const entries = Object.entries(all).sort((a, b) => (b[1].savedAt ?? 0) - (a[1].savedAt ?? 0));
+    const trimmed = Object.fromEntries(entries.slice(0, MAX_GHOSTS));
+    localStorage.setItem(GHOSTS_KEY, JSON.stringify(trimmed));
+  } catch {
+    /* quota / private mode */
+  }
+}
+
+export function ghostSampleAt(ghost: GhostRecord, t: number): { s: number; x: number; y: number } | null {
+  const a = ghost.samples;
+  const n = Math.floor(a.length / 4);
+  if (n === 0) return null;
+  if (t <= a[0]) return { s: a[1], x: a[2], y: a[3] };
+  const last = (n - 1) * 4;
+  if (t >= a[last]) return { s: a[last + 1], x: a[last + 2], y: a[last + 3] };
+  // Uniform 20 Hz sampling lets us index directly, with a small guard for jitter.
+  const target = (t - a[0]) * 20;
+  let i = Math.floor(target);
+  i = Math.max(0, Math.min(n - 2, i));
+  while (i < n - 2 && a[(i + 1) * 4] < t) i++;
+  while (i > 0 && a[i * 4] > t) i--;
+  const i0 = i * 4;
+  const i1 = i0 + 4;
+  const t0 = a[i0];
+  const t1 = a[i1];
+  const f = t1 > t0 ? Math.max(0, Math.min(1, (t - t0) / (t1 - t0))) : 0;
+  return {
+    s: a[i0 + 1] + (a[i1 + 1] - a[i0 + 1]) * f,
+    x: a[i0 + 2] + (a[i1 + 2] - a[i0 + 2]) * f,
+    y: a[i0 + 3] + (a[i1 + 3] - a[i0 + 3]) * f,
+  };
+}
+
+/** Time at which the ghost first reached track distance s (interpolated). Null if never. */
+export function ghostTimeAtS(ghost: GhostRecord, s: number): number | null {
+  const a = ghost.samples;
+  const n = Math.floor(a.length / 4);
+  if (n < 2) return null;
+  if (s <= a[1]) return a[0];
+  for (let i = 1; i < n; i++) {
+    const prevS = a[(i - 1) * 4 + 1];
+    const curS = a[i * 4 + 1];
+    if (curS >= s) {
+      const prevT = a[(i - 1) * 4];
+      const curT = a[i * 4];
+      if (curS <= prevS) return curT;
+      const f = (s - prevS) / (curS - prevS);
+      return prevT + (curT - prevT) * f;
+    }
+  }
+  return null;
+}
+
+export function ghostSAtTime(ghost: GhostRecord, t: number): number {
+  return ghostSampleAt(ghost, t)?.s ?? 0;
+}
+
+/* ------------------------------------------------------ chest pity state -- */
+
+export interface ChestState {
+  pity: number;
+  jackpots: number;
+  opened: number;
+}
+
+export function loadChestState(): ChestState {
+  if (!hasStorage()) return { pity: 0, jackpots: 0, opened: 0 };
+  try {
+    const raw = localStorage.getItem(CHEST_KEY);
+    if (!raw) return { pity: 0, jackpots: 0, opened: 0 };
+    const p = JSON.parse(raw) as Partial<ChestState>;
+    return {
+      pity: Math.max(0, Math.min(29, Math.floor(Number(p.pity) || 0))),
+      jackpots: Math.max(0, Math.floor(Number(p.jackpots) || 0)),
+      opened: Math.max(0, Math.floor(Number(p.opened) || 0)),
+    };
+  } catch {
+    return { pity: 0, jackpots: 0, opened: 0 };
+  }
+}
+
+export function saveChestState(state: ChestState): void {
+  if (!hasStorage()) return;
+  try {
+    localStorage.setItem(CHEST_KEY, JSON.stringify({
+      pity: Math.max(0, Math.min(29, Math.floor(state.pity))),
+      jackpots: Math.max(0, Math.floor(state.jackpots)),
+      opened: Math.max(0, Math.floor(state.opened)),
+    }));
+  } catch {
+    /* ignore */
+  }
 }

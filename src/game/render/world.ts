@@ -567,6 +567,8 @@ export class World {
   readonly roadMat: THREE.ShaderMaterial;
   readonly neonMats: THREE.ShaderMaterial[] = [];
   readonly blockMat: THREE.ShaderMaterial;
+  private zoneMat: THREE.ShaderMaterial | null = null;
+  private zoneGroups: Array<{ s0: number; s1: number; group: THREE.Group }> = [];
   readonly gates: THREE.Group;
   finishRingMat: THREE.MeshBasicMaterial;
   private heroMonuments: HeroMonument[] = [];
@@ -642,6 +644,7 @@ export class World {
     this.gates = new THREE.Group();
     this.finishRingMat = this.buildGates();
     this.group.add(this.gates);
+    this.buildZoneWalls();
     this.blockMat = this.buildBlocks();
     this.buildMonuments();
     this.buildSigns();
@@ -921,6 +924,89 @@ export class World {
     return fin.inner.material as THREE.MeshBasicMaterial;
   }
 
+  /** The Closing Space: five shrinking force-field walls, one per zone step. */
+  private buildZoneWalls(): void {
+    const steps = this.track.zoneSteps;
+    if (!steps.length) return;
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying float vFogDepth;
+        void main() {
+          vUv = uv;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vFogDepth = -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        varying vec2 vUv;
+        varying float vFogDepth;
+        uniform float uTime;
+        void main() {
+          float h = vUv.x; // 0 at road, 1 at top
+          float bottom = exp(-h * 8.5);
+          float top = smoothstep(0.92, 1.0, h);
+          float seam = 1.0 - smoothstep(0.025, 0.065, abs(fract(vUv.y / 4.0 + 0.5) - 0.5));
+          float scanPos = fract(vUv.y * 0.035 - uTime * 0.22);
+          float scan = exp(-abs(h - scanPos) * 15.0);
+          float pulse = 0.74 + 0.2 * sin(uTime * 4.2 + vUv.y * 0.22);
+          float alpha = (0.085 + bottom * 0.72 + top * 0.42 + seam * 0.2 + scan * 0.34) * pulse;
+          vec3 col = mix(vec3(2.2, 0.3, 0.1), vec3(2.8, 0.95, 0.3), bottom);
+          col += vec3(2.5, 0.55, 0.18) * scan * 0.65;
+          col += vec3(2.4, 0.4, 0.14) * seam * 0.45;
+          alpha *= smoothstep(330.0, 110.0, vFogDepth);
+          gl_FragColor = vec4(col * alpha, alpha);
+        }
+      `,
+      uniforms: { uTime: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    this.zoneMat = mat;
+    const lineMat = makeNeonMat([2.75, 0.32, 0.09], 1.0, 0.35, 8.5, 0.4);
+    this.neonMats.push(lineMat);
+    const finishExtend = this.track.finishS + 18;
+    for (let i = 0; i < steps.length; i++) {
+      const s0 = steps[i].s;
+      const s1 = i + 1 < steps.length ? steps[i + 1].s : finishExtend;
+      const half = steps[i].halfWidth;
+      // One group per zone step so only the walls near the runner are drawn.
+      const zg = new THREE.Group();
+      zg.visible = false;
+      for (const side of [-1, 1]) {
+        const wallPts: Vec2[] = [
+          { x: side * half, y: 0.04 },
+          { x: side * half, y: 3.6 },
+        ];
+        const wall = new THREE.Mesh(buildRibbon(this.track, [[s0, s1]], wallPts, 3), mat);
+        wall.frustumCulled = false;
+        wall.renderOrder = 3;
+        zg.add(wall);
+        const linePts: Vec2[] = [
+          { x: side * half - 0.065, y: 0.075 },
+          { x: side * half + 0.065, y: 0.075 },
+        ];
+        const line = new THREE.Mesh(buildRibbon(this.track, [[s0, s1]], linePts, 3), lineMat);
+        line.frustumCulled = false;
+        zg.add(line);
+      }
+      // A threshold bar across the safe lane at the step boundary (marks each new zone).
+      const crossPts: Vec2[] = [
+        { x: -half, y: 0.08 },
+        { x: half, y: 0.08 },
+      ];
+      const cross = new THREE.Mesh(buildRibbon(this.track, [[s0 - 0.12, s0 + 0.12]], crossPts, 0.2), lineMat);
+      cross.frustumCulled = false;
+      zg.add(cross);
+      this.group.add(zg);
+      this.zoneGroups.push({ s0, s1, group: zg });
+    }
+  }
+
   private buildBlocks(): THREE.ShaderMaterial {
     const rng = new Rng(this.track.seedU32 ^ 0x51f15e);
     const count = this.profile.blockCount;
@@ -1121,7 +1207,7 @@ export class World {
     }
   }
 
-  update(elapsed: number, camera: THREE.Camera, boost: number, pulse: number): void {
+  update(elapsed: number, camera: THREE.Camera, boost: number, pulse: number, sNow = 0): void {
     this.bobStart += 0.016;
     this.sky.position.copy(camera.position);
     this.skyMat.uniforms.uTime.value = elapsed;
@@ -1129,6 +1215,11 @@ export class World {
     this.roadMat.uniforms.uBoost.value = boost;
     this.roadMat.uniforms.uPulse.value = pulse;
     this.blockMat.uniforms.uTime.value = elapsed;
+    if (this.zoneMat) this.zoneMat.uniforms.uTime.value = elapsed;
+    // Closing Space walls only exist within ~340 m of the runner (fog range).
+    for (const zg of this.zoneGroups) {
+      zg.group.visible = sNow > zg.s0 - 340 && sNow < zg.s1 + 2;
+    }
     for (const m of this.neonMats) m.uniforms.uTime.value = elapsed;
     for (const h of this.heroMonuments) {
       h.group.position.y = h.baseY + Math.sin(elapsed * 0.35 + h.basePhase) * 0.55;

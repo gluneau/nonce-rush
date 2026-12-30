@@ -23,6 +23,9 @@ export class InputManager {
   private rightQueued = false;
   private jumpQueued = false;
   private dashQueued = false;
+  private bankQueued = false;
+  private pulseQueued = false;
+  private shieldQueued = false;
   private jumpHeld = false;
   /** Quick taps still get a full, satisfying hop: keep jump "held" for a beat after any press. */
   private jumpBoostUntil = 0;
@@ -128,6 +131,15 @@ export class InputManager {
       case "KeyS":
         this.queueDash();
         break;
+      case "KeyB":
+        this.queueBank();
+        break;
+      case "KeyE":
+        this.queuePulse();
+        break;
+      case "KeyQ":
+        this.queueShield();
+        break;
     }
   };
 
@@ -191,6 +203,15 @@ export class InputManager {
   queueDash(): void {
     if (this.enabled) this.dashQueued = true;
   }
+  queueBank(): void {
+    if (this.enabled) this.bankQueued = true;
+  }
+  queuePulse(): void {
+    if (this.enabled) this.pulseQueued = true;
+  }
+  queueShield(): void {
+    if (this.enabled) this.shieldQueued = true;
+  }
   setJumpHeld(held: boolean): void {
     this.jumpHeld = held;
   }
@@ -249,11 +270,17 @@ export class InputManager {
       jumpPressed: this.jumpQueued,
       jumpHeld: this.jumpHeld || performance.now() < this.jumpBoostUntil,
       dashPressed: this.dashQueued,
+      bankPressed: this.bankQueued,
+      pulsePressed: this.pulseQueued,
+      shieldPressed: this.shieldQueued,
     };
     this.leftQueued = false;
     this.rightQueued = false;
     this.jumpQueued = false;
     this.dashQueued = false;
+    this.bankQueued = false;
+    this.pulseQueued = false;
+    this.shieldQueued = false;
     return out;
   }
 
@@ -262,6 +289,9 @@ export class InputManager {
     this.rightQueued = false;
     this.jumpQueued = false;
     this.dashQueued = false;
+    this.bankQueued = false;
+    this.pulseQueued = false;
+    this.shieldQueued = false;
     this.jumpHeld = false;
     this.jumpBoostUntil = 0;
     this.keyboardJumpKeys.clear();

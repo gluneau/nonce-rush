@@ -16,11 +16,22 @@ export interface DebugState {
     speed: number;
     score: number;
     combo: number;
+    comboTimer: number;
     sats: number;
     nonces: number;
     reorgs: number;
     finished: boolean;
     finishTime: number;
+    banked: number;
+    unconfirmed: number;
+    ion: number;
+    shield: number;
+    overdrive: number;
+    pulseUnlocked: boolean;
+    shortcutUsed: boolean;
+    outsideZone: boolean;
+    zoneIndex: number;
+    perks: string[];
   };
   fps: number;
   quality: string;
@@ -29,6 +40,10 @@ export interface DebugState {
   muted: boolean;
   settings: Record<string, unknown>;
   runs: number;
+  draft?: { index: number; offers: string[] };
+  ghost?: { isPacer: boolean; savedSamples: number; recordedSamples: number };
+  chests?: { pity: number; jackpots: number; opened: number };
+  perks?: string[];
 }
 
 export function collectErrors(page: Page): string[] {

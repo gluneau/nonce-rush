@@ -182,6 +182,39 @@ describe("track fairness properties across 250 seeds", () => {
       expect(t.targetSplits[1]).toBeLessThan(t.parTime);
     }
   });
+
+  it("fields all three counter-enemy classes (Bulwark, Spitter, Zipper) and always leaves a free lane", () => {
+    for (const t of tracks) {
+      expect(t.bulwarks.length).toBeGreaterThanOrEqual(1);
+      expect(t.spitters.length).toBeGreaterThanOrEqual(1);
+      expect(t.zippers.length).toBeGreaterThanOrEqual(1);
+      const all = [...t.bulwarks, ...t.spitters, ...t.zippers];
+      const groups = new Map<number, Set<number>>();
+      for (const e of all) {
+        const key = Math.round(e.s * 10) / 10;
+        const set = groups.get(key) ?? new Set<number>();
+        set.add(e.lane);
+        groups.set(key, set);
+      }
+      for (const lanes of groups.values()) expect(lanes.size).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("includes Protocol 21 structures: fee packets, chests, vaults, rests, zone steps, overdrive and shortcut", () => {
+    for (const t of tracks) {
+      expect(t.feePackets.length).toBeGreaterThanOrEqual(4);
+      expect(t.chests.length).toBeGreaterThanOrEqual(3);
+      expect(t.vaults).toHaveLength(3);
+      expect(t.zoneSteps).toHaveLength(5);
+      expect(t.rests.length).toBeGreaterThanOrEqual(2);
+      expect(t.overdrivePickup).not.toBeNull();
+      expect(t.shortcut).not.toBeNull();
+      if (t.shortcut) {
+        expect(t.shortcut.exitS).toBeGreaterThan(t.shortcut.s + 80);
+        expect(t.shortcut.exitS - t.shortcut.s).toBeLessThan(170);
+      }
+    }
+  });
 });
 
 describe("Rng", () => {

@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Nonce Rush — a cinematic 3D WebGL speedrun game. One block. One nonce. Outrun the chain.",
+  "description": "Nonce Rush — a cinematic ~45-second 3D WebGL roguelite speedrun. Bank your pot, draft protocols, counter enemy classes and race your ghost.",
   "engines": {
     "node": ">=22"
   },
